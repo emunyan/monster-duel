@@ -1,10 +1,10 @@
 // Capacitorで包む場合はここにRenderのURLを入れる（例: "https://monster-duel.onrender.com"）。
-// 空文字ならページと同じオリジンを使う。アプリ内の設定欄（localStorage）が優先される。
+// 空文字ならページと同じオリジンを使う。APKビルド前にRenderのURLを設定すること（画面上の設定UIは無い）。
 window.SERVER_URL = "";
 
 // 現在のアプリバージョン。ルートの version.json（versionName）と必ず合わせること。
 // APK内ではネイティブ側（PackageInfo）の versionName が優先される。
-window.APP_VERSION = "3.0";
+window.APP_VERSION = "1.0";
 
 // アプリ内アップデート設定（GitHub Releases）
 window.UPDATE_CONFIG = {
