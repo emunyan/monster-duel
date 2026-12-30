@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: monster-duel
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: BACKUP_SECRET
+        generateValue: true
+      # セーブデータを永続化する場合は、RenderのPostgreSQLを作成して
+      # DATABASE_URL をその接続文字列に設定してください（README参照）。
+      # - key: DATABASE_URL
+      #   fromDatabase:
+      #     name: monster-duel-db
+      #     property: connectionString
+# databases:
+#   - name: monster-duel-db
+#     plan: free
