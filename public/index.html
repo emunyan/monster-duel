@@ -8,10 +8,12 @@
 </head><body>
 <header id="topbar">
   <div class="brand"><span class="brand-icon">⚔️</span>
-    <div><h1>モンスター召喚デュエル</h1><span id="version">独立版 Ver.2</span></div>
+    <div><h1>モンスター召喚デュエル</h1><span id="version">独立版 Ver.3</span></div>
   </div>
   <div id="gems" class="gems" aria-label="所持ジェム"></div>
 </header>
+
+<div id="updateBox" class="panel update-panel hidden" role="alert"></div>
 
 <div id="joinBox" class="panel join-panel">
   <div class="hero-emoji" aria-hidden="true">🐉⚔️🦁</div>
@@ -25,6 +27,7 @@
   <label class="field-label" for="recoveryInput">復帰コード（持っている人だけ）</label>
   <input id="recoveryInput" placeholder="復帰コード" autocomplete="off">
   <button id="joinBtn" class="primary big">⚔️ 参加する</button>
+  <button id="updateCheckBtn" class="big">🆕 アップデートを確認</button>
   <details class="server-settings"><summary>サーバーURL設定（APK用）</summary>
     <input id="serverInput" placeholder="https://your-app.onrender.com">
     <button id="serverSave">保存</button>
@@ -55,5 +58,6 @@
 <div id="modal" class="hidden"></div>
 <div id="fx" class="hidden"></div>
 <div id="toast" class="hidden"></div>
+<script src="update.js"></script>
 <script src="app.js"></script>
 </body></html>
