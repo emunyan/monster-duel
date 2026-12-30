@@ -1,7 +1,7 @@
 apply plugin: 'com.android.application'
 
 // バージョンはルートの version.json で一元管理する
-// 規則: v<major>.<minor> / versionCode = major*100 + minor*10（v2=200, v2.1=210, v3=300）
+// 規則: v<major>.<minor>.<patch> / versionCode = major*100 + minor*10 + patch（v1.1.1=111, v1.1.2=112）
 def versionJson = new groovy.json.JsonSlurper().parseText(file('../../version.json').text)
 
 def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
