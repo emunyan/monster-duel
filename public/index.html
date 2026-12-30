@@ -8,7 +8,7 @@
 </head><body>
 <header id="topbar">
   <div class="brand"><span class="brand-icon">⚔️</span>
-    <div><h1>モンスター召喚デュエル</h1><span id="version">独立版 Ver.3</span></div>
+    <div><h1>モンスター召喚デュエル</h1><span id="version">v1</span></div>
   </div>
   <div id="gems" class="gems" aria-label="所持ジェム"></div>
 </header>
@@ -16,23 +16,18 @@
 <div id="updateBox" class="panel update-panel hidden" role="alert"></div>
 
 <div id="joinBox" class="panel join-panel">
-  <div class="hero-emoji" aria-hidden="true">🐉⚔️🦁</div>
+  <div class="hero-emoji" aria-hidden="true">🐉</div>
   <h2>デュエルに参加</h2>
-  <p class="hint center">名前を入れて参加しよう。最大8人のバトルロイヤル！</p>
+  <p class="hint center" id="joinHint">名前を入れて参加しよう。最大8人のバトルロイヤル！</p>
   <label class="field-label" for="nameInput">名前</label>
   <div class="join-row">
-    <select id="avatarInput" aria-label="アバター"><option>⚔️</option><option>🦊</option><option>🐉</option><option>🧙</option><option>👑</option><option>🐸</option></select>
+    <select id="avatarInput" aria-label="アバター"><option>🦊</option><option>🐺</option><option>🐉</option><option>👑</option><option>⚔️</option><option>🔮</option><option>🌙</option><option>⭐</option><option>🍀</option><option>🎭</option></select>
     <input id="nameInput" placeholder="名前" maxlength="20" autocomplete="off">
   </div>
   <label class="field-label" for="recoveryInput">復帰コード（持っている人だけ）</label>
   <input id="recoveryInput" placeholder="復帰コード" autocomplete="off">
-  <button id="joinBtn" class="primary big">⚔️ 参加する</button>
+  <button id="joinBtn" class="primary big">⚔️ 部屋に入る</button>
   <button id="updateCheckBtn" class="big">🆕 アップデートを確認</button>
-  <details class="server-settings"><summary>サーバーURL設定（APK用）</summary>
-    <input id="serverInput" placeholder="https://your-app.onrender.com">
-    <button id="serverSave">保存</button>
-    <p class="hint">空欄ならこのページと同じサーバーを使います。Capacitorで包んだAPKではRenderのURLを入れてください。</p>
-  </details>
 </div>
 
 <main id="main" class="hidden">
@@ -41,8 +36,8 @@
   <section id="tab-pack" class="hidden"></section>
   <section id="tab-deck" class="hidden"></section>
   <section id="tab-data" class="hidden"></section>
-  <details id="logBox" class="panel log-panel">
-    <summary>📜 デュエルログ <span class="hint">（タップで開閉・カード名タップで詳細）</span></summary>
+  <details id="logBox" class="panel log-panel" open>
+    <summary>📜 ログ <span class="hint">「カード名」タップで詳細</span></summary>
     <div id="log"></div>
   </details>
 </main>
