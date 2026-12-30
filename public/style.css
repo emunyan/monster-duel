@@ -1,4 +1,4 @@
-/* モンスター召喚デュエル v1（試作品）— スペース版寄せUI */
+/* モンスター召喚デュエル v1.1.1（試作品）— スペース版寄せUI */
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 :root{
   --bg:#0b0e24;--panel:#1a1f45;--panel2:#232a5c;--line:#46509b;
@@ -408,3 +408,19 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--gold)}
 #modal .box{width:100%;max-width:560px;border-radius:24px 24px 0 0;border-top:2px solid var(--gold);max-height:85dvh}
 .deck-thumb{background:#fff}
 .deck-thumb img{object-fit:contain}
+
+/* ===== v1 修正: カード一覧グリッド（横スクロールなし）・キック ===== */
+html,body{max-width:100%;overflow-x:hidden}
+.grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.grid>*{min-width:0}
+.grid .mon{width:auto;min-width:0;overflow:hidden}
+.mon{min-width:0}
+.mon .meta{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grid .mon .stats{font-size:9.5px;padding:2px 3px}
+.grid .cell-under{font-size:12.5px;line-height:1.35}
+.grid .cell-under button{min-width:40px;min-height:38px;font-size:17px;padding:2px 8px;margin:2px}
+.mon.unowned{opacity:.45;filter:grayscale(.65)}
+.pool-head{font-weight:900;color:var(--gold);margin:12px 0 2px}
+.kick-btn{min-height:34px;padding:4px 12px;font-size:13px;margin:3px 0 0}
+.player-head .kick-btn{display:block;margin-left:auto}
+@media (min-width:640px){.grid{grid-template-columns:repeat(auto-fill,minmax(92px,1fr))}}
