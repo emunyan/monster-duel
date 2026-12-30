@@ -1,6 +1,8 @@
 {
   "dependencies": {
-    "pg": "^8.13.0"
+    "pg": "^8.13.0",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/android": "^9.2.1"
   },
   "description": "モンスター召喚デュエル（独立版）: Node.js server + static client for Render / Capacitor",
   "engines": {
@@ -10,7 +12,12 @@
   "name": "monster-duel-standalone",
   "private": true,
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "cap:sync": "cap sync android",
+    "cap:open": "cap open android"
   },
-  "version": "2.0.0"
+  "version": "3.0.0",
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.1"
+  }
 }
