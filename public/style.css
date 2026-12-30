@@ -1,4 +1,4 @@
-/* モンスター召喚デュエル 独立版 Ver.2 — スマホ縦画面（APK）優先UI */
+/* モンスター召喚デュエル v1（試作品）— スペース版寄せUI */
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 :root{
   --bg:#0b0e24;--panel:#1a1f45;--panel2:#232a5c;--line:#46509b;
@@ -276,3 +276,135 @@ textarea{width:100%;min-height:84px;font-size:14px;word-break:break-all}
 .update-bar{height:14px;border-radius:7px;background:#33365a;overflow:hidden;margin:8px 0 4px}
 #updateBarFill{height:100%;width:0;background:linear-gradient(90deg,#f5c542,#ffdf7e);transition:width .2s}
 .update-panel button{margin-top:8px}
+
+/* ===== v1: デュエルUIコンパクト化＋修正まわり ===== */
+#tabs button.tab-locked{opacity:.35}
+#tabs button:disabled{transform:none}
+.deck-thumb{display:inline-grid;place-items:center;width:38px;height:38px;border-radius:8px;overflow:hidden;
+  vertical-align:middle;margin-right:7px;background:radial-gradient(circle at 50% 35%,#46509b,#141a42);border:1px solid var(--line)}
+.deck-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.deck-thumb .emoji{font-size:22px}
+.surrender-row{justify-content:flex-end;margin:6px 0}
+.surrender-row button{min-height:40px;padding:6px 16px;font-size:14px}
+.phase-banner{padding:6px 10px;margin:8px 0;border-radius:13px}
+.phase-banner .turn-name{font-size:16px}
+.phase-pills{margin-top:4px}.phase-pill{padding:2px 13px;font-size:13px}
+.action-hint{margin-top:4px;font-size:13px}
+.player{padding:8px;margin:8px 0;border-radius:15px}
+.player-head .avatar{width:36px;height:36px;font-size:22px}
+.player-head .name{font-size:15px}
+.lp-num{font-size:21px}.lp-bar{height:7px;margin:5px 0 2px}
+.chip{font-size:11.5px;padding:1px 8px}
+.zone-label{margin:6px 2px 3px;font-size:11px}
+.field{gap:6px;padding:4px 2px 6px}
+.field .mon{width:92px;padding:5px;border-radius:11px}
+.field .mon .art{height:56px}
+.field .mon .emoji{font-size:36px}
+.field .mon .cname{font-size:12px;min-height:2.4em;margin:4px 0 1px}
+.field .mon .stats{font-size:12.5px}
+.zone-empty{width:92px;min-height:118px;font-size:20px}
+.badge{font-size:11px;padding:1px 8px}
+.set-card{font-size:12.5px;padding:4px 9px}
+.hand{padding:10px 2px 6px;gap:8px}
+.hand .mon{width:104px;padding:5px}
+.hand .mon .art{height:64px}
+.hand .mon .emoji{font-size:40px}
+.hand .mon .cname{font-size:12.5px}
+.hand .mon .meta{font-size:11px}
+.hand .mon .stats{font-size:13px}
+.hand-title{font-size:13px}
+.action-card{padding:9px;margin:8px 0;border-radius:14px}
+.action-card .action-title{font-size:15px}
+.action-card .btn-row button{min-height:46px;font-size:14.5px}
+.phase-actions{margin:8px 0}.phase-actions button{min-height:48px;font-size:15.5px}
+.grid{grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:9px}
+.grid .mon .art{height:64px}.grid .mon .emoji{font-size:40px}
+.grid .mon .cname{font-size:12.5px}
+button{min-height:44px}
+button.big{min-height:52px;font-size:17px}
+
+/* ===== スペース版寄せテーマ（紫紺＋金＋明朝） ===== */
+:root{--bg:#0d0a1f;--panel:#1b1533;--panel2:#251c47;--line:#3d2f6e;
+  --text:#f3ead8;--muted:#a79fc4;--gold:#d4af37;--gold2:#b8912a;--purple:#6d28d9;--red:#f0524f}
+body{background:
+  radial-gradient(120% 60% at 50% 0,#2c1e5e,transparent 70%),
+  radial-gradient(80% 50% at 50% 110%,#3b1454,transparent 70%),
+  var(--bg);background-attachment:fixed;font-size:15px}
+h1,h2,h3,.cname,.win-name,.turn-name,.action-title{font-family:"YuMincho","Hiragino Mincho ProN","Noto Serif JP",serif}
+h1{color:var(--gold);letter-spacing:.04em}
+#version{background:#ffffff1a;border-radius:999px;padding:1px 9px;font-size:11px}
+#topbar{background:#0d0a1fe8;border-bottom:1px solid var(--line)}
+#tabs{background:#0d0a1ff2;border-top:1px solid var(--line)}
+#tabs button.active{background:var(--purple);border-color:#a78bfa;color:#fff;box-shadow:none}
+.panel,.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px}
+button{background:#ffffff1a;border:1px solid var(--line);border-radius:11px;min-height:40px}
+button.primary,button.gold{background:linear-gradient(180deg,#e8c85a,#b8912a);border-color:#e8c85a;color:#241a02;box-shadow:none}
+button.danger{background:#e11d48;border-color:#fb7185;color:#fff}
+button.ready{background:linear-gradient(180deg,#34d399,#047857);border-color:#6ee7b7;color:#fff}
+.hero-emoji{font-size:60px;animation:floaty 3s ease-in-out infinite}
+@keyframes floaty{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+input,select,textarea{background:#0000004d;border:1px solid var(--line);border-radius:11px;min-height:44px}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--gold)}
+.chip{background:#ffffff1a;border-color:var(--line)}
+.player{background:#1b1533e6;border:1px solid var(--line)}
+.player.me{border-color:var(--line);background:#1b1533e6}
+.player.foe{border-color:var(--line)}
+.player.turn{border-color:var(--gold);animation:turnGlow 1.6s ease-in-out infinite}
+@keyframes turnGlow{0%,100%{box-shadow:0 0 0 1px var(--gold)}50%{box-shadow:0 0 18px #d4af3788}}
+.phase-banner{background:#1b1533f2;border:1px solid var(--line)}
+.phase-banner.my-turn{border-color:var(--gold);box-shadow:none}
+.action-hint{color:var(--gold)}
+/* カード面: 属性色 */
+.mon{border-radius:9px;padding:4px;text-align:left;display:flex;flex-direction:column}
+.mon .cname{font-size:11px;min-height:0;margin:0;white-space:nowrap;text-overflow:ellipsis;display:block}
+.mon .rarity-tag{position:static;float:right;border:none;background:none;font-size:9px;padding:0}
+.mon .meta{font-size:9px;color:#ffffffb3}
+.mon .art{flex:1;border-radius:6px;background:transparent;border:none;min-height:0}
+.mon .art img{object-fit:contain;background:#fff}
+.mon .stats{display:flex;justify-content:space-between;background:#00000073;border-radius:5px;
+  font-size:10px;padding:2px 5px;margin-top:2px}
+.mon .stats .atk-v{color:#fecdd3}.mon .stats .def-v{color:#bae6fd}
+.mon .stats.atk-up .atk-v{color:#fff;font-weight:900}.mon .stats.atk-up .def-v{opacity:.45}
+.mon .stats.def-up{background:#0284c7}.mon .stats.def-up .def-v{color:#fff}
+.mon .stats.def-up .atk-v{opacity:.45}
+.mon.attr-fire{background:linear-gradient(180deg,#7c2d12,#431407);border-color:#f97316}
+.mon.attr-water{background:linear-gradient(180deg,#164e63,#082f49);border-color:#38bdf8}
+.mon.attr-earth{background:linear-gradient(180deg,#713f12,#422006);border-color:#eab308}
+.mon.attr-wind{background:linear-gradient(180deg,#14532d,#052e16);border-color:#4ade80}
+.mon.attr-light{background:linear-gradient(180deg,#854d0e,#3f2d04);border-color:#facc15}
+.mon.attr-dark{background:linear-gradient(180deg,#4c1d95,#1e1033);border-color:#a78bfa}
+.mon.type-spell{background:linear-gradient(180deg,#065f46,#022c22);border-color:#34d399}
+.mon.type-trap{background:linear-gradient(180deg,#831843,#3b0a24);border-color:#f472b6}
+.mon.fusion{background:linear-gradient(180deg,#713f12,#4c1d95 55%,#1e1033);border-color:#facc15}
+.mon.r-R{box-shadow:0 0 0 2px #38bdf8}
+.mon.r-SR{box-shadow:0 0 0 2px #e879f9,0 0 10px #e879f966}
+.mon.r-UR{box-shadow:0 0 0 3px #fbbf24,0 0 16px #fbbf2488}
+.mon.face-down{background:linear-gradient(180deg,#3b2a7a,#1b1533 55%,#4c1d95);border-color:#d4af37b3}
+.mon.atk{outline:none}.mon.def{outline:none;box-shadow:0 0 0 3px #38bdf8,0 0 10px #38bdf866}
+.mon.sel{outline:3px solid var(--gold);transform:translateY(-5px)}
+.badge{position:absolute;top:-9px;left:50%;transform:translateX(-50%);white-space:nowrap;z-index:2;
+  border:1px solid #ffffffb3;font-size:10px;padding:0 8px;margin:0}
+.badge.atk{background:#e11d48}.badge.def{background:#0284c7}
+.field{padding-top:12px}
+/* 寸法: 自分68x96 / 相手56x78 / 手札76x104 */
+.player.me .field .mon{width:68px;height:96px}
+.player.foe .field .mon{width:56px;height:78px}
+.player.me .zone-empty{width:68px;min-height:96px}
+.player.foe .zone-empty{width:56px;min-height:78px}
+.field .mon .emoji{font-size:28px}
+.hand .mon{width:76px;height:104px}
+.hand .mon .emoji{font-size:34px}
+.hand .mon .cname{font-size:11px}
+.grid{grid-template-columns:repeat(5,1fr);gap:6px}
+.grid .mon{width:auto;aspect-ratio:5/7}
+.grid .mon .emoji{font-size:30px}
+@media (min-width:640px){.grid{grid-template-columns:repeat(auto-fill,minmax(92px,1fr))}}
+.log-panel{background:#0000004d}
+#log{max-height:none;font-size:12.5px}
+#log .log-line{padding:2px 6px}
+#log a{background:#d4af3733;color:var(--gold);text-decoration:underline dotted;border-radius:4px;padding:0 3px}
+.log-all summary{cursor:pointer;color:var(--muted);font-size:12px;padding:4px 0}
+#modal{align-items:flex-end;padding:0}
+#modal .box{width:100%;max-width:560px;border-radius:24px 24px 0 0;border-top:2px solid var(--gold);max-height:85dvh}
+.deck-thumb{background:#fff}
+.deck-thumb img{object-fit:contain}
