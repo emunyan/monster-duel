@@ -36,9 +36,9 @@ function newProfile(name,avatar){
 const profileByToken=t=>Object.values(profiles).find(p=>p.token===t)||null;
 
 // ---------- game state (single room, max 8, like the original Space) ----------
-const G={phase:"lobby",players:[],hostId:null,settings:{lp:8000,turnSeconds:90},turnIdx:0,turnPhase:"main",
+const G={phase:"lobby",players:[],spectators:[],hostId:null,settings:{lp:8000,turnSeconds:90},turnIdx:0,turnPhase:"main",
   turnCount:0,deadline:0,normalSummonUsed:false,winnerId:null,finishReason:"",log:[],seq:0,rewarded:false};
-function log(text,fx=null,playerId=null){ G.log.push({seq:++G.seq,at:now(),text,fx,playerId}); if(G.log.length>200)G.log=G.log.slice(-200); }
+function log(text,fx=null,playerId=null,kind="duel"){ G.log.push({seq:++G.seq,at:now(),text,fx,playerId,kind}); if(G.log.length>200)G.log=G.log.slice(-200); }
 const player=id=>G.players.find(p=>p.id===id)||null;
 const alive=()=>G.players.filter(p=>p.alive);
 function err(m){ const e=new Error(m); e.user=true; throw e; }
@@ -46,19 +46,33 @@ function err(m){ const e=new Error(m); e.user=true; throw e; }
 function joinRoom(profile){
   let p=G.players.find(x=>x.profileId===profile.id);
   if(p){ p.name=profile.name; p.avatar=profile.avatar; p.lastSeen=now(); return p; }
+  if(G.phase==="playing"){ // 試合中の新規参加は観戦（デュエル中だった人は上の席に復帰）
+    let sp=G.spectators.find(x=>x.profileId===profile.id);
+    if(sp){ sp.name=profile.name; sp.avatar=profile.avatar; sp.lastSeen=now(); return sp; }
+    sp={id:uid(),profileId:profile.id,spectator:true,name:profile.name,avatar:profile.avatar,lastSeen:now()};
+    G.spectators.push(sp); return sp;
+  }
+  G.spectators=G.spectators.filter(x=>x.profileId!==profile.id);
   if(G.players.length>=8)err("満員だよ（最大8人）");
   p={id:uid(),profileId:profile.id,cpu:false,name:profile.name,avatar:profile.avatar,ready:false,lastSeen:now(),
      alive:true,lp:0,hand:[],deck:[],field:[],traps:[],grave:[],ex:[],turnsTaken:0};
   G.players.push(p); if(!G.hostId)G.hostId=p.id;
-  log(`👋 ${p.avatar} ${p.name} が参加した`,null,p.id); return p;
+  log(`👋 ${p.avatar} ${p.name} が参加した`,null,p.id,"system"); return p;
 }
 function requireHost(me){ if(G.hostId!==me.id)err("ホストだけができるよ"); }
 function removePlayer(target,reason){ // reason: leave|kick
   const wasPlaying=G.phase==="playing"&&target.alive;
+  const idx=G.players.findIndex(p=>p.id===target.id);
+  const wasTurn=idx===G.turnIdx;
   G.players=G.players.filter(p=>p.id!==target.id);
   if(G.hostId===target.id){ const next=G.players.find(p=>!p.cpu)||G.players[0]; G.hostId=next?next.id:null; }
+  if(idx>=0&&idx<G.turnIdx)G.turnIdx--;
   if(wasPlaying){ target.alive=false; checkFinish("removed"); }
-  if(G.phase==="playing"&&player(G.players[G.turnIdx]?.id)===null)advanceTurn(true);
+  if(G.phase==="playing"&&wasTurn&&G.players.length){
+    G.turnIdx=((idx%G.players.length)+G.players.length)%G.players.length;
+    let guard=0; while(!G.players[G.turnIdx].alive&&guard++<G.players.length)G.turnIdx=(G.turnIdx+1)%G.players.length;
+    if(G.players[G.turnIdx].alive)beginTurn(G.players[G.turnIdx],false);
+  }
 }
 function draw(p,n){ for(let i=0;i<n;i++){ if(!p.deck.length){ damage(p,500,null,"デッキ切れ"); } else p.hand.push(p.deck.pop()); } }
 function heal(p,n){ p.lp+=n; }
@@ -80,7 +94,7 @@ function checkFinish(reason){
   const w=a[0];
   if(w)log(`🏆 ${w.name} の勝利！`,{kind:"win",player:w.name},w.id); else log("🤝 引き分け");
   if(!G.rewarded){ G.rewarded=true;
-    if(G.finishReason==="duel"){ for(const p of G.players){ if(p.cpu)continue; const prof=profiles[p.profileId]; if(!prof)continue;
+    if(G.finishReason==="duel"||G.finishReason==="surrender"){ for(const p of G.players){ if(p.cpu)continue; const prof=profiles[p.profileId]; if(!prof)continue;
       prof.gems+= (w&&p.id===w.id)?300:100; prof.games++; if(w&&p.id===w.id)prof.wins++; saveProfile(prof); }
       log("🎁 報酬：勝利300ジェム／参加100ジェム"); }
     else log("退出／キックで終了したため、ジェムと勝利数は付かないよ"); }
@@ -306,13 +320,14 @@ function tick(){
 // ---------- projection (hide hands / traps / face-down) ----------
 function project(me){
   tick();
-  return {version:"独立版 Ver.3",phase:G.phase,hostId:G.hostId,settings:G.settings,
+  return {version:"v1",phase:G.phase,hostId:G.hostId,settings:G.settings,
     turnPlayerId:G.players[G.turnIdx]?G.players[G.turnIdx].id:null,turnPhase:G.turnPhase,turnCount:G.turnCount,
     deadline:G.deadline,serverNow:now(),winnerId:G.winnerId,finishReason:G.finishReason,normalSummonUsed:G.normalSummonUsed,
     catalog:CARDS,packs:[{id:1,name:"決闘者パック",emoji:"🎴",desc:"第1弾。基本のモンスター・魔法・罠が入った最初のパック"},
       {id:2,name:"竜と騎士の伝説",emoji:"🐉",desc:"第2弾。ドラゴン族と騎士族がテーマ！「融合」とEXデッキの融合モンスターも封入"}],
-    pack:{price:100,size:5},log:G.log.slice(-60),
-    me:me?{id:me.id,profileId:me.profileId,recovery:profiles[me.profileId]?.recovery,
+    pack:{price:100,size:5},log:G.log.filter(l=>l.kind!=="system").slice(-60),
+    spectators:G.spectators.map(x=>({id:x.id,name:x.name,avatar:x.avatar})),
+    me:me?{id:me.id,profileId:me.profileId,spectator:!!me.spectator,notInRoom:!!me.notInRoom,recovery:profiles[me.profileId]?.recovery,
       gems:profiles[me.profileId]?.gems,collection:profiles[me.profileId]?.collection,
       deck:profiles[me.profileId]?.deck,wins:profiles[me.profileId]?.wins}:null,
     players:G.players.map(p=>({id:p.id,name:p.name,avatar:p.avatar,cpu:p.cpu,ready:p.ready,alive:p.alive,lp:p.lp,
@@ -359,11 +374,23 @@ function restoreBackup(prof,code){
 }
 function handle(action,args,token){
   args=args||{};
+  if(action==="roomstatus"){
+    let prof=null;
+    if(args.recovery)prof=Object.values(profiles).find(p=>p.recovery===args.recovery)||null;
+    if(!prof&&token)prof=profileByToken(token);
+    if(!prof&&args.deviceId)prof=Object.values(profiles).find(p=>p.deviceId===args.deviceId)||null;
+    const seat=prof?G.players.find(p=>p.profileId===prof.id):null;
+    return {phase:G.phase,playerCount:G.players.length,spectatorCount:G.spectators.length,
+      isParticipant:!!seat,inDuel:!!(seat&&G.phase==="playing"&&seat.alive),
+      isSpectator:!!(prof&&G.spectators.some(x=>x.profileId===prof.id))};
+  }
   if(action==="join"){
     let prof=null;
     if(args.recovery)prof=Object.values(profiles).find(p=>p.recovery===args.recovery)||null;
     if(!prof&&token)prof=profileByToken(token);
+    if(!prof&&args.deviceId)prof=Object.values(profiles).find(p=>p.deviceId===args.deviceId)||null;
     if(!prof)prof=newProfile(args.name,args.avatar);
+    if(args.deviceId)prof.deviceId=String(args.deviceId).slice(0,64);
     if(args.name)prof.name=String(args.name).slice(0,20);
     if(args.avatar)prof.avatar=args.avatar;
     saveProfile(prof);
@@ -371,8 +398,13 @@ function handle(action,args,token){
     return {token:prof.token,state:project(me)};
   }
   const prof=profileByToken(token); if(!prof)err("先に参加してね");
-  const me=G.players.find(p=>p.profileId===prof.id)||joinRoom(prof);
-  me.lastSeen=now();
+  // 退出/キック後のポーリングで自動再参加しない（joinアクションでのみ入室）
+  const seat=G.players.find(p=>p.profileId===prof.id);
+  const spec=G.spectators.find(p=>p.profileId===prof.id);
+  const me=seat||spec||{id:null,profileId:prof.id,notInRoom:true,name:prof.name,avatar:prof.avatar};
+  if(seat||spec)me.lastSeen=now();
+  if(!seat&&!["getstate","openpack","savedeck","issuebackupcode","restoreprofile","leave"].includes(action))
+    err(spec?"観戦中はその操作はできないよ":"部屋に入っていないよ");
   let extra={};
   switch(action){
     case "getstate": break;
@@ -385,23 +417,36 @@ function handle(action,args,token){
       { const names=["CPUドラゴン","CPU騎士","CPU魔導士","CPU竜騎士","CPU影","CPU光","CPU炎"];
         const cpu={id:uid(),profileId:null,cpu:true,name:names[G.players.filter(p=>p.cpu).length%names.length],
           avatar:"🤖",ready:true,lastSeen:now(),alive:true,lp:0,hand:[],deck:[],field:[],traps:[],grave:[],ex:[],turnsTaken:0};
-        G.players.push(cpu); log(`🤖 ${cpu.name} が参加した`); } break;
+        G.players.push(cpu); log(`🤖 ${cpu.name} が参加した`,null,null,"system"); } break;
     case "removecpu": requireHost(me); if(G.phase==="playing")err("デュエル中は外せないよ");
       { const cpu=[...G.players].reverse().find(p=>p.cpu); if(cpu)removePlayer(cpu,"kick"); } break;
     case "startgame": requireHost(me); startGame(); break;
     case "backtolobby": requireHost(me); G.phase="lobby";G.winnerId=null;
-      for(const p of G.players){p.ready=p.cpu;p.alive=true;p.hand=[];p.field=[];p.traps=[];p.grave=[];} break;
+      for(const p of G.players){p.ready=p.cpu;p.alive=true;p.hand=[];p.field=[];p.traps=[];p.grave=[];}
+      { const specs=[...G.spectators]; G.spectators=[];
+        for(const sp of specs){ const pr=profiles[sp.profileId]; if(pr&&G.players.length<8)joinRoom(pr); } }
+      break;
     case "transferhost": requireHost(me); { const t=player(args.targetId);
-      if(!t||t.cpu)err("譲渡先が不正だよ"); G.hostId=t.id; log(`👑 ホストが ${t.name} に譲渡された`); } break;
+      if(!t||t.cpu)err("譲渡先が不正だよ"); G.hostId=t.id; log(`👑 ホストが ${t.name} に譲渡された`,null,null,"system"); } break;
     case "kick": { const t=player(args.targetId); if(!t||t.id===me.id||t.cpu)err("キックできない相手だよ");
       const host=player(G.hostId);
       const absentHost=t.id===G.hostId&&host&&now()-host.lastSeen>90000;
       if(G.hostId!==me.id&&!absentHost)err("キックはホストだけだよ（ホストが90秒以上離席したときは例外）");
       log(`🚪 ${t.name} がキックされた`); removePlayer(t,"kick"); } break;
-    case "leave": log(`🚪 ${me.name} が退出した`); removePlayer(me,"leave"); break;
+    case "leave":
+      if(spec){ G.spectators=G.spectators.filter(x=>x.id!==spec.id); }
+      else if(seat){ log(`🚪 ${me.name} が退出した`,null,me.id,G.phase==="playing"?"duel":"system"); removePlayer(me,"leave"); }
+      break;
+    case "surrender": {
+      if(G.phase!=="playing"||!me.alive)err("降参できるのはデュエル中だけだよ");
+      const wasTurn=G.players[G.turnIdx]&&G.players[G.turnIdx].id===me.id;
+      me.alive=false; log(`🏳️ ${me.name} が降参した`,null,me.id);
+      checkFinish("surrender");
+      if(G.phase==="playing"&&wasTurn)advanceTurn();
+      } break;
     case "play": playAction(me,args); break;
     case "openpack": extra.packResult=openPack(prof,args.packId===2?2:1);
-      for(const g of extra.packResult)if(g.rarity==="UR")log(`✨ ${me.name} がパックからUR「${byId[g.cardId].name}」を引いた！`,null,me.id); break;
+      for(const g of extra.packResult)if(g.rarity==="UR")log(`✨ ${me.name} がパックからUR「${byId[g.cardId].name}」を引いた！`,null,me.id,"system"); break;
     case "savedeck": { const deck=args.deck||[];
       if(deck.length<30||deck.length>40)err("デッキは30〜40枚だよ");
       const counts={}; for(const id of deck){ if(!byId[id]||byId[id].fusion)err("デッキに入れられないカードがあるよ");
