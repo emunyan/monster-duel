@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">モンスター召喚デュエル</string>
+    <string name="title_activity_main">モンスター召喚デュエル</string>
+    <string name="package_name">com.emunyan.monsterduel</string>
+    <string name="custom_url_scheme">com.emunyan.monsterduel</string>
+</resources>
