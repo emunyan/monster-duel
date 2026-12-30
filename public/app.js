@@ -322,7 +322,8 @@ function renderData(){
   <div id="backupOut"></div>
   <p class="hint">コードは1回だけ使えて、新しいコードを出すと古いコードは使えなくなります。メモに保存してね。</p>
   <input id="restoreInput" placeholder="バックアップコードを貼る" style="width:100%">
-  <button class="big" onclick="restoreBackup()">復元する</button></div>`;
+  <button class="big" onclick="restoreBackup()">復元する</button>
+  <button class="big" onclick="window.MDUpdate&&MDUpdate.manualCheck()">🆕 アップデートを確認</button></div>`;
 }
 window.issueBackup=async()=>{ const d=await act("issuebackupcode"); if(!d)return;
   $("#backupOut").innerHTML=`<textarea readonly>${esc(d.backupCode)}</textarea>
@@ -338,6 +339,7 @@ window.switchTab=t=>{ activeTab=t;
 };
 document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
 $("#serverInput").value=localStorage.getItem("md_server")||"";
+const _ucb=$("#updateCheckBtn"); if(_ucb)_ucb.onclick=()=>window.MDUpdate&&MDUpdate.manualCheck();
 $("#serverSave").onclick=()=>{ localStorage.setItem("md_server",$("#serverInput").value.trim()); toast("保存したよ"); };
 $("#joinBtn").onclick=async()=>{
   const d=await act("join",{name:$("#nameInput").value.trim(),avatar:$("#avatarInput").value,
