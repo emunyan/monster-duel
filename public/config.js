@@ -4,7 +4,7 @@ window.SERVER_URL = "";
 
 // 現在のアプリバージョン。ルートの version.json（versionName）と必ず合わせること。
 // APK内ではネイティブ側（PackageInfo）の versionName が優先される。
-window.APP_VERSION = "1.1.1";
+window.APP_VERSION = "1.1.2";
 
 // アプリ内アップデート設定（GitHub Releases）
 window.UPDATE_CONFIG = {
