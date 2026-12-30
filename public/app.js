@@ -1,6 +1,10 @@
 "use strict";
 const $=s=>document.querySelector(s);
 let S=null, token=localStorage.getItem("md_token")||"", selected=null, lastFxSeq=0, fxQueue=[], fxBusy=false;
+let deviceId=localStorage.getItem("md_device")||"";
+if(!deviceId){deviceId="dev-"+Math.random().toString(36).slice(2)+Date.now().toString(36);localStorage.setItem("md_device",deviceId);}
+let joining=false, pendingRender=false, pointerDownAt=0;
+const inFlight=new Set();
 let deckDraft=null, packSel=1, deckQuery="", deckFilter="all";
 let activeTab="lobby", packResultHtml="";
 const serverBase=()=> (localStorage.getItem("md_server")||window.SERVER_URL||"").replace(/\/$/,"");
@@ -20,16 +24,33 @@ async function api(action,args={}){
   if(d.state){S=d.state;render();}
   return d;
 }
-async function act(action,args){ try{return await api(action,args);}catch(e){toast(e.message);} }
+async function act(action,args){
+  const key=action+JSON.stringify(args||{});
+  if(inFlight.has(key))return; // 連打防止
+  inFlight.add(key);
+  try{return await api(action,args);}catch(e){toast(e.message);}
+  finally{inFlight.delete(key);}
+}
+function confirmBox(msg){
+  return new Promise(res=>{
+    const m=$("#modal");
+    m.innerHTML=`<div class="box center"><p style="font-size:17px;font-weight:800">${esc(msg)}</p>
+      <div class="btn-row"><button class="danger" id="cfYes">はい</button>
+      <button class="primary" id="cfNo">やめる</button></div></div>`;
+    m.classList.remove("hidden");
+    $("#cfYes").onclick=()=>{m.classList.add("hidden");res(true);};
+    $("#cfNo").onclick=()=>{m.classList.add("hidden");res(false);};
+  });
+}
+window.confirmAct=async(msg,action,args)=>{ if(await confirmBox(msg))act(action,args); };
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
 function cardFace(c,extra=""){
-  return `<div class="mon r-${c.rarity} type-${c.type} ${extra}" data-card="${c.id}">
-  <span class="rarity-tag rarity-${c.rarity}">${c.rarity}</span>
+  return `<div class="mon r-${c.rarity} type-${c.type} attr-${c.attr||c.type}${c.fusion?" fusion":""} ${extra}" data-card="${c.id}">
+  <div class="cname">${esc(c.name)}<span class="rarity-tag rarity-${c.rarity}">${c.rarity}</span></div>
+  <div class="meta">${c.type==="monster"?`${c.fusion?"融合 ":""}${ATTR[c.attr]||""}属性★${c.level}・${RACE[c.race]||""}`:c.type==="spell"?"魔法":"罠"}</div>
   <div class="art">${c.art?`<img src="${serverBase()}/${c.art}" alt="">`:`<span class="emoji">${c.emoji}</span>`}</div>
-  <div class="cname">${esc(c.name)}</div>
-  ${c.type==="monster"?`<div class="meta">Lv${c.level} ${ATTR[c.attr]||""}属性 ${RACE[c.race]||""}</div>
-    <div class="stats"><span class="atk-v">ATK ${c.atk}</span> / <span class="def-v">DEF ${c.def}</span></div>`
-    :`<div class="meta">${c.type==="spell"?"🔮 魔法カード":"🪤 罠カード"}</div>`}</div>`;
+  ${c.type==="monster"?`<div class="stats"><span class="atk-v">ATK ${c.atk}</span><span class="def-v">DEF ${c.def}</span></div>`
+    :`<div class="stats spell-trap">${c.type==="spell"?"魔法カード":"罠カード"}</div>`}</div>`;
 }
 function showCard(id){ const c=card(id); if(!c)return;
   $("#modal").innerHTML=`<div class="box r-${c.rarity}">${c.art?`<img src="${serverBase()}/${c.art}">`:`<div class="big-emoji">${c.emoji}</div>`}
@@ -61,16 +82,42 @@ function playFx(){ if(fxBusy||!fxQueue.length)return; fxBusy=true; const fx=fxQu
   const done=()=>{ $("#fx").classList.add("hidden"); fxBusy=false; playFx(); };
   $("#fx").onclick=done; setTimeout(()=>{if(fxBusy)done();},2600);
 }
+function userInteracting(){
+  const ae=document.activeElement;
+  if(ae&&["SELECT","INPUT","TEXTAREA"].includes(ae.tagName)&&!$("#main").classList.contains("hidden"))return true;
+  if(Date.now()-pointerDownAt<450)return true; // タップ中(pointerdown〜click)にDOMを作り直さない
+  return false;
+}
 function render(){
   if(!S)return;
+  if(userInteracting()){pendingRender=true;return;}
+  pendingRender=false;
   $("#version").textContent=S.version;
   $("#gems").textContent=S.me?`💎 ${S.me.gems}`:"";
+  if(S.me&&S.me.notInRoom){ // 退出/キック後は名前入力画面へ
+    $("#joinBox").classList.remove("hidden"); $("#tabs").classList.add("hidden"); $("#main").classList.add("hidden");
+    updateJoinLabel(); return;
+  }
   $("#joinBox").classList.add("hidden"); $("#tabs").classList.remove("hidden"); $("#main").classList.remove("hidden");
+  const locked=S.phase==="playing";
+  if(locked&&activeTab!=="duel"){activeTab="duel";
+    document.querySelectorAll("#tabs button").forEach(x=>x.classList.toggle("active",x.dataset.tab==="duel"));
+    for(const x of ["lobby","duel","pack","deck","data"])$("#tab-"+x).classList.toggle("hidden",x!=="duel");}
+  document.querySelectorAll("#tabs button").forEach(x=>{
+    x.disabled=locked&&x.dataset.tab!=="duel";
+    x.classList.toggle("tab-locked",locked&&x.dataset.tab!=="duel");});
   const duelBtn=document.querySelector('[data-tab="duel"]');
   if(duelBtn)duelBtn.classList.toggle("duel-live",S.phase==="playing"&&activeTab!=="duel");
   ({lobby:renderLobby,duel:renderDuel,pack:renderPack,deck:renderDeck,data:renderData}[activeTab]||renderLobby)();
-  renderLog(); queueFx();
+  const showLog=activeTab==="duel"&&S.phase!=="lobby";
+  $("#logBox").classList.toggle("hidden",!showLog);
+  if(showLog)renderLog();
+  queueFx();
 }
+document.addEventListener("pointerdown",()=>{pointerDownAt=Date.now();},true);
+document.addEventListener("pointerup",()=>{pointerDownAt=Date.now()-200;
+  setTimeout(()=>{if(pendingRender)render();},260);},true);
+document.addEventListener("focusout",()=>{setTimeout(()=>{if(pendingRender&&!userInteracting())render();},60);});
 function preserveForm(sel,fn){
   const box=$(sel); const saved={};
   if(box)box.querySelectorAll("select,input[type=checkbox]").forEach((el,i)=>{
@@ -87,11 +134,13 @@ function preserveForm(sel,fn){
   box2.querySelectorAll(".field").forEach((f,i)=>{if(fields[i])f.scrollLeft=fields[i];});
 }
 function renderLog(){
-  $("#log").innerHTML=S.log.slice().reverse().map((l,i)=>
-    `<div class="log-line ${i===0?"latest":""}">${esc(l.text).replace(/「([^」]+)」/g,'「<a data-cardname="$1">$1</a>」')}</div>`).join("");
+  const line=(l,i)=>`<div class="log-line ${i===0?"latest":""}">${esc(l.text).replace(/「([^」]+)」/g,'「<a data-cardname="$1">$1</a>」')}</div>`;
+  const rev=S.log.slice().reverse();
+  $("#log").innerHTML=rev.slice(0,4).map(line).join("")+
+    (rev.length>4?`<details class="log-all"><summary>ログを全部見る（${rev.length}行）</summary>${rev.slice(4).map((l,i)=>line(l,i+4)).join("")}</details>`:"");
 }
 function renderLobby(){
-  const m=me(); if(!m)return;
+  const m=me(); if(!m){$("#tab-lobby").innerHTML=`<div class="card center"><h3>👀 観戦中</h3><p class="hint">試合が終わったらロビーに参加できるよ。</p></div>`;return;}
   const readyCount=S.players.filter(p=>p.ready).length;
   const canStart=S.players.length>=2&&S.players.every(p=>p.ready);
   $("#tab-lobby").innerHTML=`<div class="card"><h3>🏠 ロビー（${S.players.length}/8人）</h3>
@@ -99,7 +148,7 @@ function renderLobby(){
     <div class="avatar">${p.avatar}</div>
     <div class="who"><b>${esc(p.name)}</b>${p.cpu?" 🤖":""}${S.hostId===p.id?" 👑":""}${S.me&&p.id===S.me.id?'<span class="chip">自分</span>':""}
       <div>${isHost()&&p.id!==m.id&&!p.cpu?`<button onclick="act('transferhost',{targetId:'${p.id}'})">👑ホスト譲渡</button>`:""}
-      ${p.id!==m.id&&!p.cpu&&(isHost()||(S.hostId===p.id&&Date.now()-p.lastSeen>90000))?`<button class="danger" onclick="if(confirm('キックする？'))act('kick',{targetId:'${p.id}'})">キック</button>`:""}</div></div>
+      ${p.id!==m.id&&!p.cpu&&(isHost()||(S.hostId===p.id&&Date.now()-p.lastSeen>90000))?`<button class="danger" onclick="confirmAct('キックする？','kick',{targetId:'${p.id}'})">キック</button>`:""}</div></div>
     <span class="ready-badge ${p.ready?"on":"off"}">${p.ready?"✅ 準備完了":"⏳ 準備中"}</span>
     </div>`).join("")}
   <p class="ready-count">準備完了 ${readyCount} / ${S.players.length} 人</p>
@@ -113,7 +162,7 @@ function renderLobby(){
     ${S.phase!=="playing"?`<button class="gold big" ${canStart?"":"disabled"} onclick="act('startgame');switchTab('duel')">⚔️ デュエル開始${canStart?"":"（全員の準備完了待ち）"}</button>`:""}
     ${S.phase==="finished"?`<button class="primary big" onclick="act('backtolobby')">ロビーに戻る</button>`:""}`:"<p class='hint center'>全員が準備完了したら、ホストが開始できるよ</p>"}
   ${S.phase==="playing"?`<button class="gold big" onclick="switchTab('duel')">⚔️ デュエル画面へ</button>`:""}
-  <div class="btn-row"><button onclick="if(confirm('退出する？'))act('leave')">退出</button></div>
+  <div class="btn-row"><button onclick="confirmAct('退出する？','leave')">退出</button></div>
   <p class="hint">復帰コード（メモしておくと席に戻れます）</p>
   <div class="code-box">${esc(S.me.recovery||"")}</div></div>`;
 }
@@ -124,13 +173,12 @@ function monsterHtml(p,m){
   const c=card(m.cardId); if(!c)return"";
   const atk=c.atk+(m.atkBonus||0)+(m.tempAtk||0);
   const bonus=(m.atkBonus||0)+(m.tempAtk||0);
-  return `<div class="mon r-${c.rarity} ${m.position==="defense"?"def":"atk"}" data-card="${c.id}">
-    <span class="rarity-tag rarity-${c.rarity}">${c.rarity}</span>
+  return `<div class="mon r-${c.rarity} attr-${c.attr||c.type}${c.fusion?" fusion":""} ${m.position==="defense"?"def":"atk"}" data-card="${c.id}">
+    <span class="badge ${m.position==="defense"?"def":"atk"}">${m.position==="defense"?"🛡️ 守備":"⚔️ 攻撃"}</span>
+    <div class="cname">${esc(c.name)}${m.faceDown?"（裏側）":""}<span class="rarity-tag rarity-${c.rarity}">${c.rarity}</span></div>
+    <div class="meta">${ATTR[c.attr]||""}属性★${c.level}・${RACE[c.race]||""}</div>
     <div class="art">${c.art?`<img src="${serverBase()}/${c.art}" alt="">`:`<span class="emoji">${c.emoji}</span>`}</div>
-    <div class="cname">${esc(c.name)}${m.faceDown?"（裏側）":""}</div>
-    <span class="badge ${m.position==="defense"?"def":"atk"}">${m.position==="defense"?"🛡️ 守備表示":"⚔️ 攻撃表示"}</span>
-    <div class="stats ${m.position==="defense"?"def-up":""}"><span class="atk-v">ATK ${atk}${bonus?`(${bonus>0?"+":""}${bonus})`:""}</span> / <span class="def-v">DEF ${c.def}</span></div>
-    ${m.attacked?'<div class="attacked-tag">攻撃済み</div>':""}${m.noAttack?'<div class="attacked-tag">このターン攻撃不可</div>':""}</div>`;
+    <div class="stats ${m.position==="defense"?"def-up":"atk-up"}"><span class="atk-v">ATK ${atk}${bonus?`(${bonus>0?"+":""}${bonus})`:""}</span><span class="def-v">DEF ${c.def}</span></div>`;
 }
 function playerHtml(p){
   const isMe=S.me&&p.id===S.me.id;
@@ -152,7 +200,19 @@ function playerHtml(p){
   </div>`;
 }
 function renderDuel(){
-  const m=me(); if(!m)return;
+  const m=me();
+  if(!m){ // 観戦モード
+    preserveForm("#tab-duel",()=>{
+      let html=`<div class="phase-banner"><div class="turn-name">👀 観戦中</div>
+        <div class="action-hint">手札や伏せカードは見えないよ。試合が終わったらロビーに参加できるよ。</div></div>`;
+      html+=S.players.map(playerHtml).join("");
+      if(S.phase==="finished"){const w=S.players.find(p=>p.id===S.winnerId);
+        html+=`<div class="card result-banner"><div class="win-name">${w?esc(w.name)+" の勝利！":"引き分け"}</div>
+        <p class="hint">ホストがロビーに戻すと参加できるよ。</p></div>`;}
+      html+=`<div class="btn-row"><button onclick="confirmAct('観戦をやめる？','leave')">観戦をやめる</button></div>`;
+      $("#tab-duel").innerHTML=html;
+    }); return;
+  }
   preserveForm("#tab-duel",()=>{
   if(S.phase==="lobby"){ $("#tab-duel").innerHTML=`<div class="card center"><div class="hero-emoji">⚔️</div>
     <h3>まだデュエルは始まっていないよ</h3><p class="hint">ロビーで全員が準備完了したら、ホストが開始できるよ。</p>
@@ -182,6 +242,7 @@ function renderDuel(){
     if(myTurn())html+=`<div class="phase-actions">
       ${S.turnPhase==="main"?`<button class="gold" onclick="act('play',{kind:'toBattle'})">⚔️ バトルフェイズへ</button>`:""}
       <button onclick="selected=null;act('play',{kind:'endTurn'})">ターン終了 ⏭️</button></div>`;
+    html+=`<div class="btn-row surrender-row"><button class="danger" onclick="confirmAct('降参する？（相手の勝利になるよ）','surrender')">🏳️ 降参</button></div>`;
     html+=`<div class="hand-dock"><p class="hand-title">✋ 自分の手札（${m.hand?m.hand.length:0}枚）${myTurn()?"— タップで選択":""}</p>
       <div class="hand">${(m.hand||[]).map((id,i)=>`<div onclick="selectHand(${i})">${cardFace(card(id),selected===i?"sel":"")}</div>`).join("")||'<span class="hint">手札なし</span>'}</div></div>`;
   }
@@ -295,7 +356,7 @@ function renderDeck(){
   <button onclick="deckDraft=[...(S.me.deck||[])];renderDeck()">保存済みに戻す</button></div>
   <h4>📋 今のデッキ内容（${deckDraft.length}枚・${Object.keys(counts).length}種）</h4>
   <table>${["monster","spell","trap"].map(t=>Object.keys(counts).filter(id=>card(id).type===t)
-    .map(id=>{const c=card(id);return `<tr><td><a data-cardname="${esc(c.name)}">${esc(c.name)}</a> ×${counts[id]}</td>
+    .map(id=>{const c=card(id);return `<tr><td><span class="deck-thumb">${c.art?`<img src="${serverBase()}/${c.art}" alt="">`:`<span class="emoji">${c.emoji}</span>`}</span><a data-cardname="${esc(c.name)}">${esc(c.name)}</a> ×${counts[id]}</td>
       <td>${c.type==="monster"?`${ATTR[c.attr]} Lv${c.level} ${RACE[c.race]} ATK${c.atk}/DEF${c.def}`:c.type==="spell"?"魔法":"罠"}</td>
       <td><button class="pm" onclick="deckAdd('${id}',-1)">−</button><button class="pm" onclick="deckAdd('${id}',1)">＋</button></td></tr>`;}).join("")).join("")}</table>
   <h4>EXデッキ（融合モンスター）</h4><div class="grid">${ex.map(id=>cardFace(card(id))).join("")||"<span class='hint'>まだ持っていないよ（第2弾パック）</span>"}</div>
@@ -330,7 +391,9 @@ window.issueBackup=async()=>{ const d=await act("issuebackupcode"); if(!d)return
   <button class="primary big" onclick="navigator.clipboard&&navigator.clipboard.writeText('${d.backupCode}');toast('コピーしたよ')">📋 コピー</button>`; };
 window.restoreBackup=async()=>{ const d=await act("restoreprofile",{code:$("#restoreInput").value.trim()});
   if(d){deckDraft=null;toast("復元したよ");} };
-window.switchTab=t=>{ activeTab=t;
+window.switchTab=t=>{
+  if(S&&S.phase==="playing"&&t!=="duel"){toast("デュエル中は他のタブに行けないよ");return;}
+  activeTab=t;
   document.querySelectorAll("#tabs button").forEach(x=>x.classList.toggle("active",x.dataset.tab===t));
   for(const x of ["lobby","duel","pack","deck","data"])
     $("#tab-"+x).classList.toggle("hidden",x!==t);
@@ -338,13 +401,33 @@ window.switchTab=t=>{ activeTab=t;
   window.scrollTo({top:0});
 };
 document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
-$("#serverInput").value=localStorage.getItem("md_server")||"";
 const _ucb=$("#updateCheckBtn"); if(_ucb)_ucb.onclick=()=>window.MDUpdate&&MDUpdate.manualCheck();
-$("#serverSave").onclick=()=>{ localStorage.setItem("md_server",$("#serverInput").value.trim()); toast("保存したよ"); };
+$("#nameInput").value=localStorage.getItem("md_name")||"";
+$("#avatarInput").value=localStorage.getItem("md_avatar")||"⚔️";
+async function updateJoinLabel(){
+  try{
+    const r=await fetch(serverBase()+"/api/action",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({action:"roomstatus",args:{deviceId,recovery:$("#recoveryInput").value.trim()||undefined},token})});
+    const d=await r.json(); if(!d.ok)return;
+    const b=$("#joinBtn");
+    b.textContent=d.phase==="playing"?(d.inDuel?"⚔️ デュエルに復帰する":"👀 観戦する"):"⚔️ 部屋に入る";
+    $("#joinHint").textContent=d.phase==="playing"
+      ?(d.inDuel?"デュエルの途中だよ。復帰して参戦できるよ。":"試合中だよ。観戦で入れるよ（終わったらロビーに参加できる）。")
+      :"名前を入れて参加しよう。最大8人のバトルロイヤル！";
+  }catch(e){}
+}
+window.updateJoinLabel=updateJoinLabel;
 $("#joinBtn").onclick=async()=>{
-  const d=await act("join",{name:$("#nameInput").value.trim(),avatar:$("#avatarInput").value,
-    recovery:$("#recoveryInput").value.trim()||undefined});
-  if(d)switchTab(S&&S.phase==="playing"?"duel":"lobby");
+  if(joining)return; joining=true;
+  const b=$("#joinBtn"); b.disabled=true; const label=b.textContent; b.textContent="参加中…";
+  localStorage.setItem("md_name",$("#nameInput").value.trim());
+  localStorage.setItem("md_avatar",$("#avatarInput").value);
+  try{
+    const d=await act("join",{name:$("#nameInput").value.trim(),avatar:$("#avatarInput").value,deviceId,
+      recovery:$("#recoveryInput").value.trim()||undefined});
+    if(d)switchTab(S&&S.phase==="playing"?"duel":"lobby");
+  }finally{joining=false;b.disabled=false;b.textContent=label;updateJoinLabel();}
 };
-setInterval(()=>{ if(token&&S)api("getstate").catch(()=>{}); },1500);
-if(token)api("join",{}).then(()=>switchTab(S&&S.phase==="playing"?"duel":"lobby")).catch(()=>{});
+setInterval(()=>{ if(token&&S&&!$("#main").classList.contains("hidden"))api("getstate").catch(()=>{}); },1500);
+setInterval(()=>{ if(!$("#joinBox").classList.contains("hidden"))updateJoinLabel(); },3000);
+updateJoinLabel(); // タスクキル後は名前入力画面から（自動入室しない）
