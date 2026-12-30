@@ -14,6 +14,16 @@ const RACE={beast:"獣族",beastWarrior:"獣戦士族",wingedBeast:"鳥獣族",a
 const card=id=>S.catalog.find(c=>c.id===id);
 const me=()=>S.players.find(p=>p.id===(S.me&&S.me.id));
 const isHost=()=>S.me&&S.hostId===S.me.id;
+// ホストが3分以上無反応ならメンバーがホストをキックできる
+const HOST_ABSENT_MS=180000;
+const hostAbsentMs=p=>S.hostId===p.id?Math.max(0,(S.serverNow||Date.now())-p.lastSeen):0;
+function canKick(p){
+  const m=me(); if(!m||!p||p.id===m.id)return false;
+  if(p.cpu)return isHost()&&S.phase!=="playing"; // デュエル中はCPU削除不可
+  if(isHost())return true;
+  return S.hostId===p.id&&hostAbsentMs(p)>=HOST_ABSENT_MS;
+}
+const kickBtn=p=>canKick(p)?`<button class="danger kick-btn" onclick="confirmAct('${esc(p.name)} をキックする？','kick',{targetId:'${p.id}'})">キック</button>`:"";
 const myTurn=()=>S.phase==="playing"&&S.turnPlayerId===(S.me&&S.me.id);
 function toast(m){ const t=$("#toast"); t.textContent=m; t.classList.remove("hidden"); setTimeout(()=>t.classList.add("hidden"),3200); }
 async function api(action,args={}){
@@ -147,8 +157,7 @@ function renderLobby(){
   ${S.players.map(p=>`<div class="player-row ${p.alive?"":"dead"}">
     <div class="avatar">${p.avatar}</div>
     <div class="who"><b>${esc(p.name)}</b>${p.cpu?" 🤖":""}${S.hostId===p.id?" 👑":""}${S.me&&p.id===S.me.id?'<span class="chip">自分</span>':""}
-      <div>${isHost()&&p.id!==m.id&&!p.cpu?`<button onclick="act('transferhost',{targetId:'${p.id}'})">👑ホスト譲渡</button>`:""}
-      ${p.id!==m.id&&!p.cpu&&(isHost()||(S.hostId===p.id&&Date.now()-p.lastSeen>90000))?`<button class="danger" onclick="confirmAct('キックする？','kick',{targetId:'${p.id}'})">キック</button>`:""}</div></div>
+      <div>${isHost()&&p.id!==m.id&&!p.cpu?`<button onclick="act('transferhost',{targetId:'${p.id}'})">👑ホスト譲渡</button>`:""}${kickBtn(p)}</div></div>
     <span class="ready-badge ${p.ready?"on":"off"}">${p.ready?"✅ 準備完了":"⏳ 準備中"}</span>
     </div>`).join("")}
   <p class="ready-count">準備完了 ${readyCount} / ${S.players.length} 人</p>
@@ -162,9 +171,10 @@ function renderLobby(){
     ${S.phase!=="playing"?`<button class="gold big" ${canStart?"":"disabled"} onclick="act('startgame');switchTab('duel')">⚔️ デュエル開始${canStart?"":"（全員の準備完了待ち）"}</button>`:""}
     ${S.phase==="finished"?`<button class="primary big" onclick="act('backtolobby')">ロビーに戻る</button>`:""}`:"<p class='hint center'>全員が準備完了したら、ホストが開始できるよ</p>"}
   ${S.phase==="playing"?`<button class="gold big" onclick="switchTab('duel')">⚔️ デュエル画面へ</button>`:""}
-  <div class="btn-row"><button onclick="confirmAct('退出する？','leave')">退出</button></div>
-  <p class="hint">復帰コード（メモしておくと席に戻れます）</p>
-  <div class="code-box">${esc(S.me.recovery||"")}</div></div>`;
+  ${(()=>{const h=S.players.find(p=>p.id===S.hostId);
+    return h&&h.id!==m.id&&hostAbsentMs(h)>=60000
+      ?`<p class="hint center">⏳ ホストが離席中（${Math.floor(hostAbsentMs(h)/60000)}分）。3分以上無反応だとキックできるよ。</p>`:"";})()}
+  <div class="btn-row"><button onclick="confirmAct('退出する？','leave')">退出</button></div></div>`;
 }
 function monsterHtml(p,m){
   if(m.faceDown&&!(S.me&&p.id===S.me.id))
@@ -191,7 +201,7 @@ function playerHtml(p){
       <div class="who"><div class="name">${esc(p.name)}${p.cpu?" 🤖":""}${isMe?' <span class="chip">自分</span>':""}
         ${S.turnPlayerId===p.id&&S.phase==="playing"?'<span class="turn-badge">ターン中</span>':""}${p.alive?"":' <span class="chip">敗北</span>'}</div>
       <div class="counts"><span class="chip">✋ 手札 <b>${p.handCount}</b></span><span class="chip">🃏 山札 <b>${p.deckCount}</b></span><span class="chip">🌀 EX <b>${p.exCount}</b></span><span class="chip">⚰️ 墓地 <b>${p.grave.length}</b></span></div></div>
-      <div class="lp-box"><div class="lp-label">LP</div><div class="lp-num ${lpCls==="low"?"low":""}">${p.lp}</div></div></div>
+      <div class="lp-box"><div class="lp-label">LP</div><div class="lp-num ${lpCls==="low"?"low":""}">${p.lp}</div>${kickBtn(p)}</div></div>
     <div class="lp-bar"><div class="lp-fill ${lpCls}" style="width:${pct}%"></div></div>
     <div class="zone-label">${isMe?"自分のモンスターゾーン":"相手のモンスターゾーン"}</div>
     <div class="field">${p.field.map(x=>monsterHtml(p,x)).join("")}${"<div class='zone-empty'>＋</div>".repeat(empties)}</div>
@@ -324,8 +334,10 @@ function renderPack(){
   <button class="primary big" ${S.me.gems<100?"disabled":""} onclick="doOpenPack()">✨ 開封する（100ジェム）${S.me.gems<100?" — ジェム不足":""}</button>
   <div id="packResult">${packResultHtml}</div>
   <h4>排出内容 <span class="hint">通常枠の排出率：N60% R25% SR10% UR5%</span></h4>
-  ${["UR","SR","R","N"].map(r=>`<p class="pool-line"><b class="rarity-${r}">${r}</b>：${pool.filter(c=>c.rarity===r)
-    .map(c=>`<a data-cardname="${esc(c.name)}">${esc(c.name)}</a>（所持${S.me.collection[c.id]||0}）`).join("、")}</p>`).join("")}
+  ${["UR","SR","R","N"].map(r=>{const cs=pool.filter(c=>c.rarity===r); if(!cs.length)return"";
+    return `<h4><b class="rarity-${r}">${r}</b>（${cs.length}種）</h4><div class="grid">${cs.map(c=>{
+      const owned=S.me.collection[c.id]||0;
+      return `<div>${cardFace(c,owned?"":"unowned")}<div class="cell-under">${owned?`所持 ${owned}`:"未所持"}</div></div>`;}).join("")}</div>`;}).join("")}
   </div>`;
 }
 window.doOpenPack=async()=>{ const d=await act("openpack",{packId:packSel}); if(!d)return;
@@ -355,10 +367,14 @@ function renderDeck(){
   <button class="gold" onclick="saveDeck()">💾 保存する</button>
   <button onclick="deckDraft=[...(S.me.deck||[])];renderDeck()">保存済みに戻す</button></div>
   <h4>📋 今のデッキ内容（${deckDraft.length}枚・${Object.keys(counts).length}種）</h4>
-  <table>${["monster","spell","trap"].map(t=>Object.keys(counts).filter(id=>card(id).type===t)
-    .map(id=>{const c=card(id);return `<tr><td><span class="deck-thumb">${c.art?`<img src="${serverBase()}/${c.art}" alt="">`:`<span class="emoji">${c.emoji}</span>`}</span><a data-cardname="${esc(c.name)}">${esc(c.name)}</a> ×${counts[id]}</td>
-      <td>${c.type==="monster"?`${ATTR[c.attr]} Lv${c.level} ${RACE[c.race]} ATK${c.atk}/DEF${c.def}`:c.type==="spell"?"魔法":"罠"}</td>
-      <td><button class="pm" onclick="deckAdd('${id}',-1)">−</button><button class="pm" onclick="deckAdd('${id}',1)">＋</button></td></tr>`;}).join("")).join("")}</table>
+  ${deckDraft.length?["monster","spell","trap"].map(t=>{
+    const ids=Object.keys(counts).filter(id=>card(id).type===t); if(!ids.length)return"";
+    const label={monster:"モンスター",spell:"魔法",trap:"罠"}[t];
+    return `<p class="pool-head">${label}（${ids.reduce((n,id)=>n+counts[id],0)}枚）</p>
+    <div class="grid">${ids.map(id=>`<div>${cardFace(card(id))}
+      <div class="cell-under">×${counts[id]}<br>
+      <button onclick="deckAdd('${id}',-1)">−</button><button onclick="deckAdd('${id}',1)">＋</button></div></div>`).join("")}</div>`;}).join("")
+    :'<p class="hint">まだカードが入っていないよ。下の所持カードから＋で入れよう。</p>'}
   <h4>EXデッキ（融合モンスター）</h4><div class="grid">${ex.map(id=>cardFace(card(id))).join("")||"<span class='hint'>まだ持っていないよ（第2弾パック）</span>"}</div>
   <h4>所持カード</h4><div class="grid">${list.map(id=>{const c=card(id);
     return `<div>${cardFace(c)}<div class="cell-under">所持${S.me.collection[id]} デッキ${counts[id]||0}<br>
@@ -410,6 +426,9 @@ async function updateJoinLabel(){
       body:JSON.stringify({action:"roomstatus",args:{deviceId,recovery:$("#recoveryInput").value.trim()||undefined},token})});
     const d=await r.json(); if(!d.ok)return;
     const b=$("#joinBtn");
+    if(d.kicked){ b.textContent="🚪 キックされています"; b.disabled=true;
+      $("#joinHint").textContent="キックされたため、この部屋には参加できないよ。部屋がリセットされると入れるようになるよ。"; return; }
+    b.disabled=false;
     b.textContent=d.phase==="playing"?(d.inDuel?"⚔️ デュエルに復帰する":"👀 観戦する"):"⚔️ 部屋に入る";
     $("#joinHint").textContent=d.phase==="playing"
       ?(d.inDuel?"デュエルの途中だよ。復帰して参戦できるよ。":"試合中だよ。観戦で入れるよ（終わったらロビーに参加できる）。")
