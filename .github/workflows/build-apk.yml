@@ -22,7 +22,25 @@ jobs:
           npm install @capacitor/core @capacitor/cli @capacitor/android
           sed -i 's|window.SERVER_URL = "";|window.SERVER_URL = "https://monster-duel-42cc.onrender.com";|' public/config.js
           npx cap sync android
+      - name: Setup signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > android/app/monster-duel.keystore
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('android/app/build.gradle')
+          t = p.read_text()
+          if 'monster-duel.keystore' not in t:
+              signing = "    signingConfigs {\n        release {\n            storeFile file('monster-duel.keystore')\n            storePassword System.getenv('KEYSTORE_PASSWORD')\n            keyAlias 'monster-duel'\n            keyPassword System.getenv('KEYSTORE_PASSWORD')\n            storeType 'PKCS12'\n        }\n    }\n"
+              t = t.replace('android {\n', 'android {\n' + signing, 1)
+              t = t.replace('buildTypes {\n', 'buildTypes {\n        debug {\n            signingConfig signingConfigs.release\n        }\n', 1)
+              p.write_text(t)
+          print('signing patched')
+          PY
       - name: Build APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
           cd android
           chmod +x gradlew && ./gradlew assembleDebug --stacktrace
