@@ -337,7 +337,7 @@ function tick(){
 function project(me){
   tick();
   ensureHost();
-  return {version:"v1.1.1",phase:G.phase,hostId:G.hostId,settings:G.settings,hostAbsentKickSeconds:HOST_ABSENT_KICK_MS/1000,
+  return {version:"v1.1.2",phase:G.phase,hostId:G.hostId,settings:G.settings,hostAbsentKickSeconds:HOST_ABSENT_KICK_MS/1000,
     turnPlayerId:G.players[G.turnIdx]?G.players[G.turnIdx].id:null,turnPhase:G.turnPhase,turnCount:G.turnCount,
     deadline:G.deadline,serverNow:now(),winnerId:G.winnerId,finishReason:G.finishReason,normalSummonUsed:G.normalSummonUsed,
     catalog:CARDS,packs:[{id:1,name:"決闘者パック",emoji:"🎴",desc:"第1弾。基本のモンスター・魔法・罠が入った最初のパック"},
