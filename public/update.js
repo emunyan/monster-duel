@@ -5,7 +5,7 @@
    - ダウンロード／インストール／古いAPK削除はネイティブプラグイン AppUpdater が担当。
    テスト用に純粋関数を window.MDUpdate / module.exports で公開する。 */
 (function (global) {
-  // "v2.1" / "2.1" / "v3" -> [2,1] / [3,0]。不正なら null
+  // "v1.1" / "1.1" / "v1" -> [1,1] / [1,0]。不正なら null
   function parseVersion(v) {
     if (v == null) return null;
     const m = String(v).trim().match(/^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?$/i);
@@ -21,7 +21,7 @@
     }
     return 0;
   }
-  // versionCode 規則: major*100 + minor*10（v2=200, v2.1=210, v3=300）
+  // versionCode 規則: major*100 + minor*10（v1=100, v1.1=110, v2=200）。試作品はv1固定
   function versionCodeOf(v) {
     const p = parseVersion(v);
     return p ? p[0] * 100 + p[1] * 10 : null;
