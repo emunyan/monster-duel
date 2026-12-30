@@ -9,11 +9,49 @@ Node.jsサーバー1つで、静的クライアント配信とオンライン対
 ```
 server.js        サーバー本体（依存は pg のみ。DATABASE_URL が無ければ依存ゼロで動く）
 cards.js         カード全72種のデータ（第1弾39種＋第2弾33種）
-public/          クライアント（index.html / app.js / style.css / config.js）
+public/          クライアント（index.html / app.js / style.css / config.js / update.js）
 public/assets/   手描きイラスト7枚（竜騎士王・双頭竜・霜竜・炎竜・影竜・竜の逆鱗・竜王バハムート）
+android/         CapacitorのAndroidプロジェクト一式（アプリ内アップデートのネイティブプラグイン入り）
+capacitor.config.json  Capacitor設定（appId: com.emunyan.monsterduel、webDir: public）
+version.json     バージョンの単一管理ファイル（versionName / versionCode）
 render.yaml      Render Blueprint
-package.json     start スクリプト入り
+package.json     start スクリプト＋Capacitor依存入り
 ```
+
+## 独立版 Ver.3 の変更点（アプリ内アップデート）
+
+APK版に、GitHub Releases を見て自動で更新できる機能を追加しました。
+サーバーAPI・ゲームルールは変更なし（バージョン表示のみ「独立版 Ver.3」）。
+
+- 起動時に GitHub Releases（`emunyan/monster-duel`）の最新版を確認し、
+  新しいバージョンがあれば「新しいバージョンがあります」と表示。
+  「ダウンロードして更新」を押すと進捗バー付きでAPKをダウンロードし、
+  インストール画面を開きます。参加画面とデータタブに手動確認ボタンもあります。
+- ダウンロードしたAPKはアプリ専用キャッシュに置かれ、古いAPKは
+  ダウンロード前と次回起動時に自動削除されます（端末に残り続けません）。
+- ブラウザで開いた場合はアップデート機能は無効になり、ゲームはそのまま遊べます。
+- 配布先リポジトリやAPKファイル名パターンは `public/config.js` の
+  `UPDATE_CONFIG` で差し替え可能です。
+- CapacitorのAndroidプロジェクト一式（`android/`）を同梱しました。
+  ネイティブプラグイン `AppUpdater`（Java）がダウンロード・インストール・
+  古いAPK削除を担当し、`REQUEST_INSTALL_PACKAGES` 権限と FileProvider 設定入りです。
+
+### バージョンの付け方（重要）
+
+バージョンはルートの `version.json` で一元管理します
+（`android/app/build.gradle` が読み取り、`public/config.js` の `APP_VERSION` と合わせる）。
+
+| 表示 | versionName | versionCode |
+|---|---|---|
+| v2 | `2.0` | 200 |
+| v2.1 | `2.1` | 210 |
+| v3 | `3.0` | 300 |
+| v3.1 | `3.1` | 310 |
+
+規則は **versionCode = major×100 + minor×10**（minorは0〜9）。
+大きな更新で major、小さな更新で minor を上げます。
+Androidは versionCode が今より大きいAPKでないと上書きインストールできないため、
+リリースのたびに必ず上げてください。
 
 ## 独立版 Ver.2 の変更点（UI刷新）
 
@@ -82,23 +120,67 @@ npm start     # http://localhost:3000
 
 ## CapacitorでAPK化する手順
 
-1. PCに Node.js と Android Studio を入れる。
-2. Capacitorプロジェクトを作り、`public/` の中身をWebアセット（`www`）として入れる。
+Androidプロジェクトは同梱済み（`android/`、appId: `com.emunyan.monsterduel`）です。
+
+1. PCに Node.js と Android Studio（JDK 21 / Android SDK）を入れる。
+2. 依存を入れて同期する。
    ```bash
-   npm init -y
-   npm install @capacitor/core @capacitor/cli @capacitor/android
-   npx cap init "モンスター召喚デュエル" com.example.monsterduel --web-dir=www
-   # public/ の中身を www/ にコピー
-   npx cap add android
-   npx cap sync
-   npx cap open android   # Android StudioでビルドしてAPKを作る
+   npm install
+   npx cap sync android
    ```
 3. **サーバーURLの設定**: APK内ではページと同じオリジンにサーバーが無いため、
-   `www/config.js` の `window.SERVER_URL` にRenderのURL
-   （例: `https://monster-duel.onrender.com`）を設定してください。
+   `public/config.js` の `window.SERVER_URL` にRenderのURL
+   （例: `https://monster-duel.onrender.com`）を設定してから `npx cap sync android` する。
    アプリ内の参加画面「サーバーURL設定」から端末ごとに上書きもできます。
-4. アプデ時は、`public/` を差し替えて `npx cap sync` し、APKを作り直して配り直します。
-   サーバー側だけの修正（ルール調整など）はRenderに再デプロイするだけで全員に反映されます。
+4. Android Studioで開いてビルドする（`npx cap open android`）。
+   コマンドラインなら:
+   ```bash
+   cd android
+   ./gradlew assembleRelease   # 署名設定が別途必要（下記）
+   ```
+   APKは `android/app/build/outputs/apk/release/` に出ます。
+5. サーバー側だけの修正（ルール調整など）はRenderに再デプロイするだけで全員に反映されます。
+   クライアント（`public/`）を変えたらAPKを作り直してReleasesに公開してください。
+
+### 署名キーについて（重要）
+
+- 上書きインストール（アプリ内アップデート含む）ができるのは、
+  **applicationId と署名キーが今のAPKと同じ場合だけ**です。
+  署名キーを変えると「インストールできません」になり、一度アンインストールが
+  必要になります（セーブデータはサーバー側なので消えませんが、復帰コードで戻す形になります）。
+- すでに配布済みのAPKがある場合は、そのとき使った署名キーと applicationId を
+  そのまま使い続けてください。同梱プロジェクトの appId は
+  `com.emunyan.monsterduel` なので、既存APKと違う場合は
+  `capacitor.config.json` と `android/app/build.gradle` の applicationId を合わせてください。
+- 署名キーファイル（`.keystore` / `.jks`）とパスワードはGitHubに上げないでください
+  （`.gitignore` で除外済み）。無くすと二度と上書き更新できなくなるため、必ずバックアップを。
+
+## GitHub ReleasesへのAPK公開手順（アプリ内アップデート用）
+
+アプリは起動時に `https://api.github.com/repos/emunyan/monster-duel/releases/latest`
+を見て、タグが今のバージョンより新しければ更新を促します。
+
+1. `version.json` の `versionName` / `versionCode` と、
+   `public/config.js` の `APP_VERSION` を新しいバージョンに上げる
+   （例: v3.1 なら versionName `3.1`、versionCode `310`）。
+2. `npx cap sync android` してAPKをビルドし、署名する。
+3. APKのファイル名を **`monster-duel-v<バージョン>.apk`** にする
+   （例: `monster-duel-v3.1.apk`）。
+4. GitHubで **Releases → Draft a new release** を開き、
+   タグを **`v<バージョン>`**（例: `v3.1`）にして、APKファイルを添付して公開する。
+   リリースノートに書いた内容は、アプリの更新案内にそのまま表示されます。
+5. 古いバージョンのAPKを使っている端末は、次回起動時に更新案内が出ます。
+
+注意:
+
+- **初回だけは手動インストールが必要です**（この機能が入っていない古いAPKからは
+  自動更新できません）。Ver.3以降のAPKを一度手動で入れてもらってください。
+- 初めて更新するとき、端末が「提供元不明のアプリ」の許可を求めることがあります。
+  アプリが設定画面へ誘導するので、このアプリに許可してください。
+- タグとAPKファイル名のバージョンは必ず一致させてください
+  （タグ `v3.1` に対して `monster-duel-v3.1.apk`）。
+- プレリリース（Pre-release）にしたリリースは「latest」に含まれないため、
+  アプリには表示されません。通常リリースとして公開してください。
 
 ## ゲーム仕様（スペース版から再現したもの）
 
