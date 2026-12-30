@@ -1,1 +1,1 @@
-{"comment":"バージョンの単一管理ファイル。試作品のため完成までv1固定（versionName 1.0 / versionCode 100）。完成後に v1.1=110, v2=200 のように上げる。android/app/build.gradle がここを読み、public/config.js の APP_VERSION と合わせること。","versionCode":100,"versionName":"1.0"}
+{"comment": "バージョンの単一管理ファイル。完成までは v1.1.○ 形式（今回 v1.1.1、修正ごとに末尾を1ずつ増やす）。versionCode = major*100 + minor*10 + patch（v1.1.1=111, v1.1.2=112）。android/app/build.gradle がここを読み、public/config.js の APP_VERSION と合わせること。", "versionCode": 111, "versionName": "1.1.1"}
