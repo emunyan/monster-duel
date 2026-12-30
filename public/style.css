@@ -268,3 +268,11 @@ textarea{width:100%;min-height:84px;font-size:14px;word-break:break-all}
 @media (prefers-reduced-motion:reduce){
   *{animation:none!important;transition:none!important}
 }
+
+/* アプリ内アップデート */
+.update-panel{border:2px solid #f5c542;background:linear-gradient(180deg,#2a2410,#1c1a2e);margin:12px}
+.update-title{font-size:1.15rem;font-weight:700;margin-bottom:6px}
+.update-notes{white-space:pre-wrap;word-break:break-word;font-size:.9rem;opacity:.85;max-height:120px;overflow:auto}
+.update-bar{height:14px;border-radius:7px;background:#33365a;overflow:hidden;margin:8px 0 4px}
+#updateBarFill{height:100%;width:0;background:linear-gradient(90deg,#f5c542,#ffdf7e);transition:width .2s}
+.update-panel button{margin-top:8px}
