@@ -1,1 +1,1 @@
-{"comment":"バージョンの単一管理ファイル。規則: v<major>.<minor> / versionCode = major*100 + minor*10（v2=200, v2.1=210, v3=300, v3.1=310）。minorは0〜9。android/app/build.gradle がここを読み、public/config.js の APP_VERSION と合わせること。","versionCode":300,"versionName":"3.0"}
+{"comment":"バージョンの単一管理ファイル。試作品のため完成までv1固定（versionName 1.0 / versionCode 100）。完成後に v1.1=110, v2=200 のように上げる。android/app/build.gradle がここを読み、public/config.js の APP_VERSION と合わせること。","versionCode":100,"versionName":"1.0"}
