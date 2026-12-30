@@ -6,7 +6,12 @@ if(!deviceId){deviceId="dev-"+Math.random().toString(36).slice(2)+Date.now().toS
 let joining=false, pendingRender=false, pointerDownAt=0;
 const inFlight=new Set();
 let deckDraft=null, packSel=1, deckQuery="", deckFilter="all";
+let backupCodeShown=localStorage.getItem("md_backup")||""; // 発行したバックアップコード（再描画・タスクキルで消えないよう端末に保持）
+let selKey=null, selCardId=null; // デュエル中の選択中カード（1回タップ選択→もう1回で詳細）
+let atkSel=null, atkTarget=null; // バトル: 選択中の攻撃モンスターuid / 攻撃先{playerId,uid}
+let spellTargetMon=null, spellTargetOwn=null; // 魔法の対象（タップで選択、プルダウンと同期）
 let activeTab="lobby", packResultHtml="";
+function clearSel(){selected=null;selKey=null;selCardId=null;atkSel=null;atkTarget=null;spellTargetMon=null;spellTargetOwn=null;}
 const serverBase=()=> (localStorage.getItem("md_server")||window.SERVER_URL||"").replace(/\/$/,"");
 const ATTR={fire:"炎",water:"水",earth:"地",wind:"風",light:"光",dark:"闇"};
 const RACE={beast:"獣族",beastWarrior:"獣戦士族",wingedBeast:"鳥獣族",aqua:"水族",reptile:"爬虫類族",insect:"昆虫族",
@@ -54,8 +59,8 @@ function confirmBox(msg){
 }
 window.confirmAct=async(msg,action,args)=>{ if(await confirmBox(msg))act(action,args); };
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
-function cardFace(c,extra=""){
-  return `<div class="mon r-${c.rarity} type-${c.type} attr-${c.attr||c.type}${c.fusion?" fusion":""} ${extra}" data-card="${c.id}">
+function cardFace(c,extra="",attrs=""){
+  return `<div class="mon r-${c.rarity} type-${c.type} attr-${c.attr||c.type}${c.fusion?" fusion":""} ${extra}" data-card="${c.id}" ${attrs}>
   <div class="cname">${esc(c.name)}<span class="rarity-tag rarity-${c.rarity}">${c.rarity}</span></div>
   <div class="meta">${c.type==="monster"?`${c.fusion?"融合 ":""}${ATTR[c.attr]||""}属性★${c.level}・${RACE[c.race]||""}`:c.type==="spell"?"魔法":"罠"}</div>
   <div class="art">${c.art?`<img src="${serverBase()}/${c.art}" alt="">`:`<span class="emoji">${c.emoji}</span>`}</div>
@@ -71,9 +76,42 @@ function showCard(id){ const c=card(id); if(!c)return;
   $("#modal").classList.remove("hidden");
 }
 document.addEventListener("click",e=>{
-  const el=e.target.closest("[data-card]"); if(el&&!e.target.closest("button"))showCard(el.dataset.card);
-  const lk=e.target.closest("[data-cardname]"); if(lk){const c=S.catalog.find(x=>x.name===lk.dataset.cardname); if(c)showCard(c.id);}
+  if(e.target.closest("button"))return;
+  const lk=e.target.closest("[data-cardname]");
+  if(lk){const c=S&&S.catalog.find(x=>x.name===lk.dataset.cardname); if(c)showCard(c.id); return;}
+  const duel=e.target.closest("[data-duel-sel]");
+  if(duel){handleDuelTap(duel); return;}
+  const foePanel=e.target.closest("[data-foe-panel]");
+  if(foePanel&&myTurn()&&S.turnPhase==="battle"&&atkSel){
+    const foe=S.players.find(p=>p.id===foePanel.dataset.foePanel);
+    if(foe&&foe.alive&&!foe.field.length){atkTarget={playerId:foe.id,uid:null};renderDuel();return;}
+  }
+  const el=e.target.closest("[data-card]"); if(el)showCard(el.dataset.card);
 });
+// デュエル中: 1回タップで選択、選択中のカードをもう1回タップで詳細
+function handleDuelTap(el){
+  const key=el.dataset.duelSel, cardId=el.dataset.cardId||null;
+  if(selKey===key){ if(cardId)showCard(cardId); else toast("裏側のカードだよ"); return; }
+  selKey=key; selCardId=cardId;
+  const [kind,a,b]=key.split(":");
+  if(kind==="hand"){ selected=+a; spellTargetMon=null; spellTargetOwn=null; }
+  else if(kind==="field"){
+    const owner=S.players.find(p=>p.id===a), m=owner&&owner.field.find(x=>x.uid===b);
+    if(m&&myTurn()){
+      if(S.turnPhase==="battle"){
+        if(owner.id===S.me.id){ if(!m.faceDown&&m.position==="attack"&&!m.attacked&&!m.noAttack){atkSel=m.uid;atkTarget=null;} }
+        else if(atkSel){ atkTarget={playerId:owner.id,uid:m.uid}; }
+      }else if(S.turnPhase==="main"&&selected!==null){
+        const hc=me()&&me().hand&&card(me().hand[selected]);
+        if(hc&&hc.type==="spell"){
+          if(owner.id!==S.me.id&&["destroyMonster","shrink"].includes(hc.effect))spellTargetMon={playerId:owner.id,uid:m.uid};
+          if(owner.id===S.me.id&&["buff","buff1000"].includes(hc.effect))spellTargetOwn=m.uid;
+        }
+      }
+    }
+  }
+  renderDuel();
+}
 $("#modal").addEventListener("click",e=>{if(e.target.id==="modal")e.target.classList.add("hidden");});
 function queueFx(){
   for(const l of S.log){ if(l.seq>lastFxSeq){ lastFxSeq=l.seq; if(l.fx)fxQueue.push(l.fx); } }
@@ -103,6 +141,7 @@ function render(){
   if(userInteracting()){pendingRender=true;return;}
   pendingRender=false;
   $("#version").textContent=S.version;
+  if(S.serverNow)window._srvOffset=S.serverNow-Date.now();
   $("#gems").textContent=S.me?`💎 ${S.me.gems}`:"";
   if(S.me&&S.me.notInRoom){ // 退出/キック後は名前入力画面へ
     $("#joinBox").classList.remove("hidden"); $("#tabs").classList.add("hidden"); $("#main").classList.add("hidden");
@@ -119,9 +158,7 @@ function render(){
   const duelBtn=document.querySelector('[data-tab="duel"]');
   if(duelBtn)duelBtn.classList.toggle("duel-live",S.phase==="playing"&&activeTab!=="duel");
   ({lobby:renderLobby,duel:renderDuel,pack:renderPack,deck:renderDeck,data:renderData}[activeTab]||renderLobby)();
-  const showLog=activeTab==="duel"&&S.phase!=="lobby";
-  $("#logBox").classList.toggle("hidden",!showLog);
-  if(showLog)renderLog();
+  $("#logBox").classList.add("hidden"); // ログはデュエル画面内（自分のパネルの下）に表示
   queueFx();
 }
 document.addEventListener("pointerdown",()=>{pointerDownAt=Date.now();},true);
@@ -143,11 +180,13 @@ function preserveForm(sel,fn){
   const hand2=box2.querySelector(".hand"); if(hand2)hand2.scrollLeft=handScroll;
   box2.querySelectorAll(".field").forEach((f,i)=>{if(fields[i])f.scrollLeft=fields[i];});
 }
-function renderLog(){
+function logHtml(){
+  if(S.phase==="lobby")return"";
   const line=(l,i)=>`<div class="log-line ${i===0?"latest":""}">${esc(l.text).replace(/「([^」]+)」/g,'「<a data-cardname="$1">$1</a>」')}</div>`;
   const rev=S.log.slice().reverse();
-  $("#log").innerHTML=rev.slice(0,4).map(line).join("")+
-    (rev.length>4?`<details class="log-all"><summary>ログを全部見る（${rev.length}行）</summary>${rev.slice(4).map((l,i)=>line(l,i+4)).join("")}</details>`:"");
+  return `<details class="panel log-panel" open><summary>📜 ログ <span class="hint">「カード名」タップで詳細</span></summary>
+    <div id="log">${rev.slice(0,4).map(line).join("")}
+    ${rev.length>4?`<details class="log-all"><summary>ログを全部見る（${rev.length}行）</summary>${rev.slice(4).map((l,i)=>line(l,i+4)).join("")}</details>`:""}</div></details>`;
 }
 function renderLobby(){
   const m=me(); if(!m){$("#tab-lobby").innerHTML=`<div class="card center"><h3>👀 観戦中</h3><p class="hint">試合が終わったらロビーに参加できるよ。</p></div>`;return;}
@@ -164,12 +203,13 @@ function renderLobby(){
   ${m.ready?`<button class="danger big" onclick="act('setready',{ready:false})">✅ 準備完了済み（タップでキャンセル）</button>`
           :`<button class="ready big" onclick="act('setready',{ready:true})">✅ 準備完了！</button>`}
   ${isHost()?`<div class="host-settings">
-    <label>初期LP<select id="lpSel">${[4000,8000,12000].map(v=>`<option ${S.settings.lp===v?"selected":""}>${v}</option>`).join("")}</select></label>
-    <label>ターン制限<select id="tsSel">${[0,60,90,120,180].map(v=>`<option value="${v}" ${S.settings.turnSeconds===v?"selected":""}>${v?v+"秒":"なし"}</option>`).join("")}</select></label></div>
-    <div class="btn-row"><button onclick="act('updatesettings',{lp:+document.querySelector('#lpSel').value,turnSeconds:+document.querySelector('#tsSel').value})">設定を反映</button>
+    <label>初期LP<select id="lpSel" onchange="act('updatesettings',{lp:+this.value,turnSeconds:+document.querySelector('#tsSel').value})">${[4000,8000,12000].map(v=>`<option ${S.settings.lp===v?"selected":""}>${v}</option>`).join("")}</select></label>
+    <label>ターン制限<select id="tsSel" onchange="act('updatesettings',{lp:+document.querySelector('#lpSel').value,turnSeconds:+this.value})">${[0,60,90,120,180].map(v=>`<option value="${v}" ${S.settings.turnSeconds===v?"selected":""}>${v?v+"秒":"なし"}</option>`).join("")}</select></label></div>
+    <div class="btn-row">
     <button onclick="act('addcpu')">🤖 CPU追加</button><button onclick="act('removecpu')">CPUを外す</button></div>
     ${S.phase!=="playing"?`<button class="gold big" ${canStart?"":"disabled"} onclick="act('startgame');switchTab('duel')">⚔️ デュエル開始${canStart?"":"（全員の準備完了待ち）"}</button>`:""}
     ${S.phase==="finished"?`<button class="primary big" onclick="act('backtolobby')">ロビーに戻る</button>`:""}`:"<p class='hint center'>全員が準備完了したら、ホストが開始できるよ</p>"}
+  <p class="hint center">初期LP ${S.settings.lp}／ターン制限 ${S.settings.turnSeconds?S.settings.turnSeconds+"秒":"なし"}${isHost()?"（変更するとすぐ反映されるよ）":""}</p>
   ${S.phase==="playing"?`<button class="gold big" onclick="switchTab('duel')">⚔️ デュエル画面へ</button>`:""}
   ${(()=>{const h=S.players.find(p=>p.id===S.hostId);
     return h&&h.id!==m.id&&hostAbsentMs(h)>=60000
@@ -177,18 +217,22 @@ function renderLobby(){
   <div class="btn-row"><button onclick="confirmAct('退出する？','leave')">退出</button></div></div>`;
 }
 function monsterHtml(p,m){
+  const key=`field:${p.id}:${m.uid}`;
+  const selCls=(selKey===key?" sel":"")+(atkSel===m.uid?" atk-sel":"")+
+    (atkTarget&&atkTarget.uid===m.uid?" atk-target":"")+(m.attacked?" attacked":"");
   if(m.faceDown&&!(S.me&&p.id===S.me.id))
-    return `<div class="mon face-down def"><div class="art"><span class="emoji">🂠</span></div>
+    return `<div class="mon face-down def${selCls}" data-duel-sel="${key}"><div class="art"><span class="emoji">🂠</span></div>
       <div class="cname">裏側モンスター</div><span class="badge def">🛡️ 守備</span></div>`;
   const c=card(m.cardId); if(!c)return"";
   const atk=c.atk+(m.atkBonus||0)+(m.tempAtk||0);
   const bonus=(m.atkBonus||0)+(m.tempAtk||0);
-  return `<div class="mon r-${c.rarity} attr-${c.attr||c.type}${c.fusion?" fusion":""} ${m.position==="defense"?"def":"atk"}" data-card="${c.id}">
+  return `<div class="mon r-${c.rarity} attr-${c.attr||c.type}${c.fusion?" fusion":""} ${m.position==="defense"?"def":"atk"}${selCls}" data-card="${c.id}" data-duel-sel="${key}" data-card-id="${c.id}">
     <span class="badge ${m.position==="defense"?"def":"atk"}">${m.position==="defense"?"🛡️ 守備":"⚔️ 攻撃"}</span>
     <div class="cname">${esc(c.name)}${m.faceDown?"（裏側）":""}<span class="rarity-tag rarity-${c.rarity}">${c.rarity}</span></div>
     <div class="meta">${ATTR[c.attr]||""}属性★${c.level}・${RACE[c.race]||""}</div>
     <div class="art">${c.art?`<img src="${serverBase()}/${c.art}" alt="">`:`<span class="emoji">${c.emoji}</span>`}</div>
-    <div class="stats ${m.position==="defense"?"def-up":"atk-up"}"><span class="atk-v">ATK ${atk}${bonus?`(${bonus>0?"+":""}${bonus})`:""}</span><span class="def-v">DEF ${c.def}</span></div>`;
+    <div class="stats ${m.position==="defense"?"def-up":"atk-up"}"><span class="atk-v">ATK ${atk}${bonus?`(${bonus>0?"+":""}${bonus})`:""}</span><span class="def-v">DEF ${c.def}</span></div>
+    ${m.attacked?'<div class="attacked-tag">攻撃済み</div>':""}</div>`;
 }
 function playerHtml(p){
   const isMe=S.me&&p.id===S.me.id;
@@ -196,19 +240,24 @@ function playerHtml(p){
   const pct=Math.max(0,Math.min(100,Math.round(p.lp/maxLp*100)));
   const lpCls=p.lp<=maxLp*0.25?"low":p.lp<=maxLp*0.55?"mid":"";
   const empties=Math.max(0,5-p.field.length);
-  return `<div class="player ${isMe?"me":"foe"} ${S.turnPlayerId===p.id&&S.phase==="playing"?"turn":""} ${p.alive?"":"dead"}">
+  return `<div class="player ${isMe?"me":"foe"} ${S.turnPlayerId===p.id&&S.phase==="playing"?"turn":""} ${p.alive?"":"dead"}"${isMe?"":` data-foe-panel="${p.id}"`}>
     <div class="player-head"><div class="avatar">${p.avatar}</div>
       <div class="who"><div class="name">${esc(p.name)}${p.cpu?" 🤖":""}${isMe?' <span class="chip">自分</span>':""}
         ${S.turnPlayerId===p.id&&S.phase==="playing"?'<span class="turn-badge">ターン中</span>':""}${p.alive?"":' <span class="chip">敗北</span>'}</div>
-      <div class="counts"><span class="chip">✋ 手札 <b>${p.handCount}</b></span><span class="chip">🃏 山札 <b>${p.deckCount}</b></span><span class="chip">🌀 EX <b>${p.exCount}</b></span><span class="chip">⚰️ 墓地 <b>${p.grave.length}</b></span></div></div>
+      <div class="counts"><span class="chip">✋ 手札 <b>${p.handCount}</b></span><span class="chip">🃏 山札 <b>${p.deckCount}</b></span><span class="chip">🌀 EX <b>${p.exCount}</b></span><button class="chip chip-btn" onclick="showGrave('${p.id}')">⚰️ 墓地 <b>${p.grave.length}</b></button></div></div>
       <div class="lp-box"><div class="lp-label">LP</div><div class="lp-num ${lpCls==="low"?"low":""}">${p.lp}</div>${kickBtn(p)}</div></div>
     <div class="lp-bar"><div class="lp-fill ${lpCls}" style="width:${pct}%"></div></div>
     <div class="zone-label">${isMe?"自分のモンスターゾーン":"相手のモンスターゾーン"}</div>
     <div class="field">${p.field.map(x=>monsterHtml(p,x)).join("")}${"<div class='zone-empty'>＋</div>".repeat(empties)}</div>
     <div class="set-row"><span class="zone-label" style="margin:0">セット</span>
-      ${p.traps.length?p.traps.map(t=>t?`<span class="set-card">🪤 <a data-cardname="${esc(card(t).name)}">${esc(card(t).name)}</a></span>`:'<span class="set-card">🂠 伏せカード</span>').join(""):'<span class="hint">なし</span>'}</div>
+      ${p.traps.length?p.traps.map((t,i)=>t?`<span class="set-card${selKey==="trap:"+i?" sel":""}" data-duel-sel="trap:${i}" data-card-id="${t}">🪤 ${esc(card(t).name)}</span>`:'<span class="set-card">🂠 伏せカード</span>').join(""):'<span class="hint">なし</span>'}</div>
   </div>`;
 }
+window.showGrave=pid=>{ const p=S.players.find(x=>x.id===pid); if(!p)return;
+  $("#modal").innerHTML=`<div class="box"><h3>⚰️ ${esc(p.name)} の墓地（${p.grave.length}枚）</h3>
+  ${p.grave.length?`<div class="grid">${p.grave.map(id=>cardFace(card(id))).join("")}</div>`:'<p class="hint">墓地は空だよ</p>'}
+  <button class="primary big" onclick="document.querySelector('#modal').classList.add('hidden')">閉じる</button></div>`;
+  $("#modal").classList.remove("hidden"); };
 function renderDuel(){
   const m=me();
   if(!m){ // 観戦モード
@@ -216,6 +265,7 @@ function renderDuel(){
       let html=`<div class="phase-banner"><div class="turn-name">👀 観戦中</div>
         <div class="action-hint">手札や伏せカードは見えないよ。試合が終わったらロビーに参加できるよ。</div></div>`;
       html+=S.players.map(playerHtml).join("");
+      html+=logHtml();
       if(S.phase==="finished"){const w=S.players.find(p=>p.id===S.winnerId);
         html+=`<div class="card result-banner"><div class="win-name">${w?esc(w.name)+" の勝利！":"引き分け"}</div>
         <p class="hint">ホストがロビーに戻すと参加できるよ。</p></div>`;}
@@ -224,6 +274,11 @@ function renderDuel(){
     }); return;
   }
   preserveForm("#tab-duel",()=>{
+  // 選択状態の整合性チェック（手札・場が変わったら解除）
+  if(selected!==null&&(!m.hand||m.hand[selected]!==selCardId)){selected=null;if(selKey&&selKey.startsWith("hand:")){selKey=null;selCardId=null;}}
+  if(atkSel&&!m.field.some(x=>x.uid===atkSel&&!x.attacked)){atkSel=null;atkTarget=null;}
+  if(atkTarget){const tp=S.players.find(x=>x.id===atkTarget.playerId);
+    if(!tp||!tp.alive||(atkTarget.uid&&!tp.field.some(x=>x.uid===atkTarget.uid)))atkTarget=null;}
   if(S.phase==="lobby"){ $("#tab-duel").innerHTML=`<div class="card center"><div class="hero-emoji">⚔️</div>
     <h3>まだデュエルは始まっていないよ</h3><p class="hint">ロビーで全員が準備完了したら、ホストが開始できるよ。</p>
     <button class="primary big" onclick="switchTab('lobby')">🏠 ロビーへ</button></div>`; return; }
@@ -236,34 +291,38 @@ function renderDuel(){
     ${isHost()?`<div class="btn-row"><button class="gold" onclick="act('startgame')">⚔️ 再戦</button><button onclick="act('backtolobby');switchTab('lobby')">ロビーに戻る</button></div>`:"<p class='hint'>ホストの操作を待ってね</p>"}</div>`;
   }else{
     const hint=myTurn()
-      ?(S.turnPhase==="battle"?"⚔️ 攻撃するモンスターと相手を選んで「攻撃！」":"✋ 手札を選んで召喚・発動しよう")
-      :`⏳ ${turnP?esc(turnP.name):"相手"} のターン…`;
+      ?(S.turnPhase==="battle"?(atkSel?"🎯 攻撃先のモンスターをタップ！（場が空の相手はパネルをタップで直接攻撃）":"⚔️ 攻撃する自分のモンスターをタップ！")
+        :"✋ 手札をタップで選択、もう一度タップで詳細")
+      :`⏳ ${turnP?esc(turnP.name):"相手"} のターン…（カードはタップで選択、もう一度で詳細）`;
     html+=`<div class="phase-banner ${myTurn()?"my-turn":""}">
-      <div class="turn-name">${myTurn()?"🔥 あなたのターン！":turnP?esc(turnP.avatar)+" "+esc(turnP.name)+" のターン":""}</div>
+      <div class="turn-name">${myTurn()?"🔥 あなたのターン！":turnP?esc(turnP.avatar)+" "+esc(turnP.name)+" のターン":""}
+      ${S.deadline?'<span class="timer" id="turnTimer"></span>':""}</div>
       <div class="phase-pills"><span class="phase-pill ${S.turnPhase==="main"?"on":""}">メイン</span>
-      <span class="phase-pill battle ${S.turnPhase==="battle"?"on":""}">⚔️ バトル</span></div>
+      <span class="phase-pill battle ${S.turnPhase==="battle"?"on":""}">⚔️ バトル</span>
+      ${myTurn()&&S.turnPhase==="main"?`<span class="phase-pill">${S.normalSummonUsed?"通常召喚：済":"通常召喚：OK"}</span>`:""}</div>
       <div class="action-hint">${hint}</div></div>`;
   }
   const foes=S.players.filter(p=>!(S.me&&p.id===S.me.id));
   html+=foes.map(playerHtml).join("");
   html+=playerHtml(m);
+  html+=logHtml(); // ログは自分のパネルの下（スペース版と同じ位置）
   if(S.phase==="playing"&&m.alive){
     html+=`<div id="actionPanel">${actionPanel()}${S.turnPhase==="battle"?attackPanel():""}</div>`;
     if(myTurn())html+=`<div class="phase-actions">
-      ${S.turnPhase==="main"?`<button class="gold" onclick="act('play',{kind:'toBattle'})">⚔️ バトルフェイズへ</button>`:""}
-      <button onclick="selected=null;act('play',{kind:'endTurn'})">ターン終了 ⏭️</button></div>`;
+      ${S.turnPhase==="main"?(m.turnsTaken<=1
+        ?`<button class="gold" disabled>⚔️ バトル（1ターン目は攻撃不可）</button>`
+        :`<button class="gold" onclick="act('play',{kind:'toBattle'})">⚔️ バトルフェイズへ</button>`):""}
+      <button onclick="clearSel();act('play',{kind:'endTurn'})">ターン終了 ⏭️</button></div>`;
     html+=`<div class="btn-row surrender-row"><button class="danger" onclick="confirmAct('降参する？（相手の勝利になるよ）','surrender')">🏳️ 降参</button></div>`;
-    html+=`<div class="hand-dock"><p class="hand-title">✋ 自分の手札（${m.hand?m.hand.length:0}枚）${myTurn()?"— タップで選択":""}</p>
-      <div class="hand">${(m.hand||[]).map((id,i)=>`<div onclick="selectHand(${i})">${cardFace(card(id),selected===i?"sel":"")}</div>`).join("")||'<span class="hint">手札なし</span>'}</div></div>`;
+    html+=`<div class="hand-dock"><p class="hand-title">✋ 自分の手札（${m.hand?m.hand.length:0}枚）— タップで選択、もう一度タップで詳細</p>
+      <div class="hand">${(m.hand||[]).map((id,i)=>cardFace(card(id),selKey==="hand:"+i?"sel":"",`data-duel-sel="hand:${i}" data-card-id="${id}"`)).join("")||'<span class="hint">手札なし</span>'}</div></div>`;
   }
   $("#tab-duel").innerHTML=html;
   });
 }
-window.selectHand=i=>{ selected=selected===i?null:i; renderDuel(); };
+window.selectHand=i=>{ selected=i; selKey="hand:"+i; selCardId=me()&&me().hand?me().hand[i]:null; renderDuel(); };
 function foeOptions(){ return S.players.filter(p=>p.alive&&p.id!==S.me.id)
   .map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join(""); }
-function foeMonsterOptions(){ return S.players.filter(p=>p.alive&&p.id!==S.me.id)
-  .flatMap(p=>p.field.map(m=>`<option value="${p.id}|${m.uid}">${esc(p.name)}：${m.faceDown?"裏側モンスター":esc(card(m.cardId).name)}</option>`)).join(""); }
 function actionPanel(){
   const m=me(); if(selected===null||!m.hand||!m.hand[selected])return `<p class="hint">手札のカードを選ぶと操作が出るよ</p>`;
   const id=m.hand[selected], c=card(id);
@@ -278,12 +337,13 @@ function actionPanel(){
   }
   if(c.type==="trap")return `<div class="action-card"><div class="action-title">🪤「${esc(c.name)}」</div>
     <p class="hint">${esc(c.text||"")}</p>
-    <button class="primary big" onclick="selected=null;act('play',{kind:'setTrap',cardId:'${id}'})">🂠 セットする</button></div>`;
+    <button class="primary big" onclick="clearSel();act('play',{kind:'setTrap',cardId:'${id}'})">🂠 セットする</button></div>`;
   // spell
   let extra="";
-  if(["destroyMonster","shrink"].includes(c.effect))extra=`<select id="tgtMon">${foeMonsterOptions()}</select>`;
+  if(["destroyMonster","shrink"].includes(c.effect))extra=`<p class="hint">対象は相手モンスターをタップしても選べるよ</p><select id="tgtMon">${S.players.filter(p=>p.alive&&p.id!==S.me.id)
+    .flatMap(p=>p.field.map(m=>`<option value="${p.id}|${m.uid}" ${spellTargetMon&&spellTargetMon.playerId===p.id&&spellTargetMon.uid===m.uid?"selected":""}>${esc(p.name)}：${m.faceDown?"裏側モンスター":esc(card(m.cardId).name)}</option>`)).join("")}</select>`;
   else if(["burn1000","destroyTrap"].includes(c.effect))extra=`<select id="tgtPlayer">${foeOptions()}</select>`;
-  else if(["buff","buff1000"].includes(c.effect))extra=`<select id="ownMon">${m.field.map(x=>`<option value="${x.uid}">${x.faceDown?"裏側":esc(card(x.cardId).name)}</option>`).join("")}</select>`;
+  else if(["buff","buff1000"].includes(c.effect))extra=`<p class="hint">対象は自分のモンスターをタップしても選べるよ</p><select id="ownMon">${m.field.map(x=>`<option value="${x.uid}" ${spellTargetOwn===x.uid?"selected":""}>${x.faceDown?"裏側":esc(card(x.cardId).name)}</option>`).join("")}</select>`;
   else if(["gate","dragonGate"].includes(c.effect))extra=`<select id="summonPick">${m.hand.filter(x=>{const cc=card(x);return cc.type==="monster"&&!cc.fusion&&cc.level<=6&&(c.effect==="gate"||cc.race==="dragon");})
     .map(x=>`<option value="${x}">${esc(card(x).name)}</option>`).join("")}</select>`;
   else if(c.effect==="fusion"){
@@ -300,18 +360,20 @@ function atkOfClient(m){const c=card(m.cardId);return c?c.atk+(m.atkBonus||0)+(m
 function attackPanel(){
   const m=me(); if(S.turnPhase!=="battle"||!myTurn())return"";
   const attackers=m.field.filter(x=>!x.faceDown&&x.position==="attack"&&!x.attacked&&!x.noAttack);
-  if(!attackers.length)return"";
+  if(!attackers.length)return `<div class="action-card"><div class="action-title">⚔️ バトルフェイズ</div>
+    <p class="hint">攻撃できるモンスターがいないよ。ターン終了しよう。</p></div>`;
+  const atk=attackers.find(x=>x.uid===atkSel);
+  let targetLabel="未選択";
+  if(atkTarget){ const tp=S.players.find(p=>p.id===atkTarget.playerId);
+    const tm=tp&&atkTarget.uid?tp.field.find(x=>x.uid===atkTarget.uid):null;
+    targetLabel=tp?(tm?`${esc(tp.name)} の「${tm.faceDown?"裏側モンスター":esc(card(tm.cardId).name)}」`:`${esc(tp.name)} に直接攻撃`):"未選択"; }
   return `<div class="action-card"><div class="action-title">⚔️ 攻撃</div>
-    <label>攻撃するモンスター</label>
-    <select id="atkMon">${attackers.map(x=>`<option value="${x.uid}">${esc(card(x.cardId).name)}（ATK ${atkOfClient(x)}）</option>`).join("")}</select>
-    <label>攻撃先</label>
-    <select id="atkTgt">${S.players.filter(p=>p.alive&&p.id!==m.id).flatMap(p=>
-      p.field.length?p.field.map(x=>`<option value="${p.id}|${x.uid}">${esc(p.name)}：${x.faceDown?"裏側モンスター":esc(card(x.cardId).name)}</option>`)
-                    :[`<option value="${p.id}|">${esc(p.name)}に直接攻撃</option>`]).join("")}</select>
-    <button class="danger big" onclick="doAttack()">⚔️ 攻撃！</button></div>`;
+    <p>攻撃モンスター：<b>${atk?`「${esc(card(atk.cardId).name)}」（ATK ${atkOfClient(atk)}）`:"自分のモンスターをタップして選んでね"}</b></p>
+    <p>攻撃先：<b>${targetLabel}</b>${atk&&!atkTarget?'<span class="hint">（相手モンスターをタップ。場が空の相手はパネルをタップで直接攻撃）</span>':""}</p>
+    <button class="danger big" ${atk&&atkTarget?"":"disabled"} onclick="doAttack()">⚔️ 攻撃！</button></div>`;
 }
 window.doSummon=(id,pos)=>{ const trib=[...document.querySelectorAll(".trib:checked")].map(x=>x.value);
-  selected=null; act("play",{kind:pos==="set"?"setMonster":"summon",cardId:id,position:pos,tributes:trib}); };
+  clearSel(); act("play",{kind:pos==="set"?"setMonster":"summon",cardId:id,position:pos,tributes:trib}); };
 window.doSpell=id=>{ const a={kind:"spell",cardId:id};
   const tm=document.querySelector("#tgtMon"); if(tm&&tm.value){const [pid,uid]=tm.value.split("|");a.targetPlayerId=pid;a.targetUid=uid;}
   const tp=document.querySelector("#tgtPlayer"); if(tp)a.targetPlayerId=tp.value;
@@ -321,9 +383,10 @@ window.doSpell=id=>{ const a={kind:"spell",cardId:id};
   if(fp){ a.fusionId=fp.value;
     a.materials=[...document.querySelectorAll(".mat:checked")].map(x=>{const [from,v]=x.value.split(":");
       return from==="field"?{from,uid:v}:{from,cardId:v};}); }
-  selected=null; act("play",a); };
-window.doAttack=()=>{ const [pid,uid]=document.querySelector("#atkTgt").value.split("|");
-  act("play",{kind:"attack",uid:document.querySelector("#atkMon").value,targetPlayerId:pid,targetUid:uid||null}); };
+  clearSel(); act("play",a); };
+window.doAttack=()=>{ if(!atkSel||!atkTarget)return;
+  const a={kind:"attack",uid:atkSel,targetPlayerId:atkTarget.playerId,targetUid:atkTarget.uid||null};
+  atkSel=null; atkTarget=null; selKey=null; selCardId=null; act("play",a); };
 function renderPack(){
   const pool=S.catalog.filter(c=>c.pack===packSel);
   $("#tab-pack").innerHTML=`<div class="card"><h3>🎴 パック開封</h3>
@@ -391,22 +454,38 @@ window.autoDeck=()=>{ const pool=Object.keys(S.me.collection).filter(id=>card(id
   deckDraft=pool.slice(0,40); renderDeck(); };
 window.saveDeck=async()=>{ const d=await act("savedeck",{deck:deckDraft}); if(d)toast("デッキを保存したよ"); };
 function renderData(){
-  if(document.activeElement&&document.activeElement.id==="restoreInput"&&$("#tab-data").innerHTML)return;
+  const ae=document.activeElement;
+  if(ae&&ae.id==="restoreInput"&&$("#tab-data").innerHTML&&
+     (!backupCodeShown||$("#backupCodeBox")))return; // 入力中は作り直さない（コード表示済みの場合のみ）
   $("#tab-data").innerHTML=`<div class="card"><h3>💾 データ引継ぎ・復元</h3>
   <p class="hint">復帰コード</p><div class="code-box">${esc(S.me.recovery||"")}</div>
+  <button class="big" onclick="copyText('${esc(S.me.recovery||"")}','復帰コードをコピーしたよ')">📋 復帰コードをコピー</button>
   <p>🏆 勝利数：<b>${S.me.wins||0}</b>　💎 ジェム：<b>${S.me.gems}</b></p>
   <button class="primary big" onclick="issueBackup()">💾 バックアップコードを発行</button>
-  <div id="backupOut"></div>
+  <div id="backupOut">${backupCodeShown?backupHtml():""}</div>
   <p class="hint">コードは1回だけ使えて、新しいコードを出すと古いコードは使えなくなります。メモに保存してね。</p>
   <input id="restoreInput" placeholder="バックアップコードを貼る" style="width:100%">
   <button class="big" onclick="restoreBackup()">復元する</button>
   <button class="big" onclick="window.MDUpdate&&MDUpdate.manualCheck()">🆕 アップデートを確認</button></div>`;
 }
+function backupHtml(){
+  return `<p class="hint">発行したバックアップコード（画面を切り替えてもここに残るよ）</p>
+  <textarea id="backupCodeBox" readonly>${esc(backupCodeShown)}</textarea>
+  <button class="primary big" onclick="copyBackup()">📋 コピー</button>`;
+}
+window.copyText=async(text,msg)=>{
+  try{ await navigator.clipboard.writeText(text); toast(msg||"コピーしたよ"); return; }catch(e){}
+  const ta=document.createElement("textarea"); ta.value=text;
+  ta.style.position="fixed"; ta.style.opacity="0"; document.body.appendChild(ta);
+  ta.select(); ta.setSelectionRange(0,text.length);
+  let ok=false; try{ ok=document.execCommand("copy"); }catch(e){}
+  ta.remove(); toast(ok?(msg||"コピーしたよ"):"コピーできなかったよ。長押しで選択してコピーしてね");
+};
+window.copyBackup=()=>copyText(backupCodeShown,"バックアップコードをコピーしたよ");
 window.issueBackup=async()=>{ const d=await act("issuebackupcode"); if(!d)return;
-  $("#backupOut").innerHTML=`<textarea readonly>${esc(d.backupCode)}</textarea>
-  <button class="primary big" onclick="navigator.clipboard&&navigator.clipboard.writeText('${d.backupCode}');toast('コピーしたよ')">📋 コピー</button>`; };
+  backupCodeShown=d.backupCode; localStorage.setItem("md_backup",backupCodeShown); renderData(); toast("バックアップコードを発行したよ"); };
 window.restoreBackup=async()=>{ const d=await act("restoreprofile",{code:$("#restoreInput").value.trim()});
-  if(d){deckDraft=null;toast("復元したよ");} };
+  if(d){deckDraft=null;backupCodeShown="";localStorage.removeItem("md_backup");renderData();toast("復元したよ");} };
 window.switchTab=t=>{
   if(S&&S.phase==="playing"&&t!=="duel"){toast("デュエル中は他のタブに行けないよ");return;}
   activeTab=t;
@@ -448,5 +527,8 @@ $("#joinBtn").onclick=async()=>{
   }finally{joining=false;b.disabled=false;b.textContent=label;updateJoinLabel();}
 };
 setInterval(()=>{ if(token&&S&&!$("#main").classList.contains("hidden"))api("getstate").catch(()=>{}); },1500);
+setInterval(()=>{ const el=document.querySelector("#turnTimer");
+  if(el&&S&&S.deadline){ const left=Math.max(0,Math.ceil((S.deadline-(Date.now()+(window._srvOffset||0)))/1000));
+    el.textContent=` ⏰ ${left}秒`; el.classList.toggle("timer-low",left<=10); } },500);
 setInterval(()=>{ if(!$("#joinBox").classList.contains("hidden"))updateJoinLabel(); },3000);
 updateJoinLabel(); // タスクキル後は名前入力画面から（自動入室しない）
