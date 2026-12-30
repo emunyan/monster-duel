@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -17,19 +19,26 @@ jobs:
           java-version: 21
       - name: Setup Capacitor
         run: |
-          npm init -y
           npm install @capacitor/core @capacitor/cli @capacitor/android
           mkdir -p www
           cp -r public/* www/
           sed -i 's|window.SERVER_URL = "";|window.SERVER_URL = "https://monster-duel-42cc.onrender.com";|' www/config.js
-          npx cap init "Monster Duel" com.emunyan.monsterduel --web-dir=www
-          npx cap add android
-          npx cap sync
+          npx cap sync android
       - name: Build APK
         run: |
           cd android
           chmod +x gradlew && ./gradlew assembleDebug --stacktrace
+      - name: Rename APK
+        run: |
+          VERSION=$(node -p "require('./version.json').version")
+          cp android/app/build/outputs/apk/debug/app-debug.apk monster-duel-$VERSION.apk
+          echo "VERSION=$VERSION" >> $GITHUB_ENV
       - uses: actions/upload-artifact@v4
         with:
           name: monster-duel-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: monster-duel-*.apk
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.VERSION }}
+          files: monster-duel-*.apk
