@@ -20,9 +20,7 @@ jobs:
       - name: Setup Capacitor
         run: |
           npm install @capacitor/core @capacitor/cli @capacitor/android
-          mkdir -p www
-          cp -r public/* www/
-          sed -i 's|window.SERVER_URL = "";|window.SERVER_URL = "https://monster-duel-42cc.onrender.com";|' www/config.js
+          sed -i 's|window.SERVER_URL = "";|window.SERVER_URL = "https://monster-duel-42cc.onrender.com";|' public/config.js
           npx cap sync android
       - name: Build APK
         run: |
