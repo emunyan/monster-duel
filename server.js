@@ -36,14 +36,23 @@ function newProfile(name,avatar){
 const profileByToken=t=>Object.values(profiles).find(p=>p.token===t)||null;
 
 // ---------- game state (single room, max 8, like the original Space) ----------
-const G={phase:"lobby",players:[],spectators:[],hostId:null,settings:{lp:8000,turnSeconds:90},turnIdx:0,turnPhase:"main",
+const HOST_ABSENT_KICK_MS=180000; // ホストが3分以上無反応ならメンバーがホストをキックできる
+const G={phase:"lobby",players:[],spectators:[],hostId:null,kicked:{},settings:{lp:8000,turnSeconds:90},turnIdx:0,turnPhase:"main",
   turnCount:0,deadline:0,normalSummonUsed:false,winnerId:null,finishReason:"",log:[],seq:0,rewarded:false};
 function log(text,fx=null,playerId=null,kind="duel"){ G.log.push({seq:++G.seq,at:now(),text,fx,playerId,kind}); if(G.log.length>200)G.log=G.log.slice(-200); }
 const player=id=>G.players.find(p=>p.id===id)||null;
 const alive=()=>G.players.filter(p=>p.alive);
 function err(m){ const e=new Error(m); e.user=true; throw e; }
+// ホストは人間参加者のみ。CPUがホストになることはない（人間がいなければhostId=null）
+function ensureHost(){
+  const host=player(G.hostId);
+  if(host&&!host.cpu)return;
+  const next=G.players.find(p=>!p.cpu);
+  G.hostId=next?next.id:null;
+}
 
 function joinRoom(profile){
+  if(G.kicked[profile.id])err("キックされたため、この部屋には参加できないよ");
   let p=G.players.find(x=>x.profileId===profile.id);
   if(p){ p.name=profile.name; p.avatar=profile.avatar; p.lastSeen=now(); return p; }
   if(G.phase==="playing"){ // 試合中の新規参加は観戦（デュエル中だった人は上の席に復帰）
@@ -56,7 +65,7 @@ function joinRoom(profile){
   if(G.players.length>=8)err("満員だよ（最大8人）");
   p={id:uid(),profileId:profile.id,cpu:false,name:profile.name,avatar:profile.avatar,ready:false,lastSeen:now(),
      alive:true,lp:0,hand:[],deck:[],field:[],traps:[],grave:[],ex:[],turnsTaken:0};
-  G.players.push(p); if(!G.hostId)G.hostId=p.id;
+  G.players.push(p); ensureHost();
   log(`👋 ${p.avatar} ${p.name} が参加した`,null,p.id,"system"); return p;
 }
 function requireHost(me){ if(G.hostId!==me.id)err("ホストだけができるよ"); }
@@ -65,13 +74,20 @@ function removePlayer(target,reason){ // reason: leave|kick
   const idx=G.players.findIndex(p=>p.id===target.id);
   const wasTurn=idx===G.turnIdx;
   G.players=G.players.filter(p=>p.id!==target.id);
-  if(G.hostId===target.id){ const next=G.players.find(p=>!p.cpu)||G.players[0]; G.hostId=next?next.id:null; }
+  if(reason==="kick"&&target.profileId)G.kicked[target.profileId]=now();
+  ensureHost(); // ホストが抜けたら残りの人間の先頭へ（CPUには移らない）
   if(idx>=0&&idx<G.turnIdx)G.turnIdx--;
   if(wasPlaying){ target.alive=false; checkFinish("removed"); }
   if(G.phase==="playing"&&wasTurn&&G.players.length){
     G.turnIdx=((idx%G.players.length)+G.players.length)%G.players.length;
     let guard=0; while(!G.players[G.turnIdx].alive&&guard++<G.players.length)G.turnIdx=(G.turnIdx+1)%G.players.length;
     if(G.players[G.turnIdx].alive)beginTurn(G.players[G.turnIdx],false);
+  }
+  // 人間が誰もいなくなったら部屋をリセット（CPUだけの部屋やキック制限を残さない）
+  if(G.phase!=="playing"&&!G.players.some(p=>!p.cpu)){
+    const specs=[...G.spectators];
+    G.players=[];G.spectators=[];G.hostId=null;G.kicked={};G.phase="lobby";G.winnerId=null;G.finishReason="";
+    for(const sp of specs){ const pr=profiles[sp.profileId]; if(pr)joinRoom(pr); } // 観戦者は新しいロビーへ
   }
 }
 function draw(p,n){ for(let i=0;i<n;i++){ if(!p.deck.length){ damage(p,500,null,"デッキ切れ"); } else p.hand.push(p.deck.pop()); } }
@@ -320,7 +336,8 @@ function tick(){
 // ---------- projection (hide hands / traps / face-down) ----------
 function project(me){
   tick();
-  return {version:"v1",phase:G.phase,hostId:G.hostId,settings:G.settings,
+  ensureHost();
+  return {version:"v1.1.1",phase:G.phase,hostId:G.hostId,settings:G.settings,hostAbsentKickSeconds:HOST_ABSENT_KICK_MS/1000,
     turnPlayerId:G.players[G.turnIdx]?G.players[G.turnIdx].id:null,turnPhase:G.turnPhase,turnCount:G.turnCount,
     deadline:G.deadline,serverNow:now(),winnerId:G.winnerId,finishReason:G.finishReason,normalSummonUsed:G.normalSummonUsed,
     catalog:CARDS,packs:[{id:1,name:"決闘者パック",emoji:"🎴",desc:"第1弾。基本のモンスター・魔法・罠が入った最初のパック"},
@@ -382,7 +399,8 @@ function handle(action,args,token){
     const seat=prof?G.players.find(p=>p.profileId===prof.id):null;
     return {phase:G.phase,playerCount:G.players.length,spectatorCount:G.spectators.length,
       isParticipant:!!seat,inDuel:!!(seat&&G.phase==="playing"&&seat.alive),
-      isSpectator:!!(prof&&G.spectators.some(x=>x.profileId===prof.id))};
+      isSpectator:!!(prof&&G.spectators.some(x=>x.profileId===prof.id)),
+      kicked:!!(prof&&G.kicked[prof.id])};
   }
   if(action==="join"){
     let prof=null;
@@ -421,18 +439,20 @@ function handle(action,args,token){
     case "removecpu": requireHost(me); if(G.phase==="playing")err("デュエル中は外せないよ");
       { const cpu=[...G.players].reverse().find(p=>p.cpu); if(cpu)removePlayer(cpu,"kick"); } break;
     case "startgame": requireHost(me); startGame(); break;
-    case "backtolobby": requireHost(me); G.phase="lobby";G.winnerId=null;
+    case "backtolobby": requireHost(me); G.phase="lobby";G.winnerId=null;G.kicked={};
       for(const p of G.players){p.ready=p.cpu;p.alive=true;p.hand=[];p.field=[];p.traps=[];p.grave=[];}
       { const specs=[...G.spectators]; G.spectators=[];
         for(const sp of specs){ const pr=profiles[sp.profileId]; if(pr&&G.players.length<8)joinRoom(pr); } }
       break;
     case "transferhost": requireHost(me); { const t=player(args.targetId);
       if(!t||t.cpu)err("譲渡先が不正だよ"); G.hostId=t.id; log(`👑 ホストが ${t.name} に譲渡された`,null,null,"system"); } break;
-    case "kick": { const t=player(args.targetId); if(!t||t.id===me.id||t.cpu)err("キックできない相手だよ");
-      const host=player(G.hostId);
-      const absentHost=t.id===G.hostId&&host&&now()-host.lastSeen>90000;
-      if(G.hostId!==me.id&&!absentHost)err("キックはホストだけだよ（ホストが90秒以上離席したときは例外）");
-      log(`🚪 ${t.name} がキックされた`); removePlayer(t,"kick"); } break;
+    case "kick": { const t=player(args.targetId); if(!t||t.id===me.id)err("キックできない相手だよ");
+      if(t.cpu&&G.phase==="playing")err("デュエル中はCPUをキックできないよ");
+      // ホストはメンバー（CPU含む）をキックできる。
+      // ホストが3分以上無反応（タスクキル等でポーリングが止まった）なら、メンバーがホストをキックできる。
+      const absentHost=t.id===G.hostId&&now()-t.lastSeen>=HOST_ABSENT_KICK_MS;
+      if(G.hostId!==me.id&&!absentHost)err("キックはホストだけだよ（ホストが3分以上無反応のときはメンバーがホストをキックできるよ）");
+      log(`🚪 ${t.name} がキックされた`,null,null,G.phase==="playing"?"duel":"system"); removePlayer(t,"kick"); } break;
     case "leave":
       if(spec){ G.spectators=G.spectators.filter(x=>x.id!==spec.id); }
       else if(seat){ log(`🚪 ${me.name} が退出した`,null,me.id,G.phase==="playing"?"duel":"system"); removePlayer(me,"leave"); }
