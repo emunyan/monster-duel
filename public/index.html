@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>モンスター召喚デュエル</title>
+<link rel="stylesheet" href="style.css">
+<script src="config.js"></script>
+</head><body>
+<header><h1>⚔️ モンスター召喚デュエル</h1><span id="version"></span><span id="gems"></span></header>
+<div id="joinBox" class="card">
+  <h2>参加する</h2>
+  <input id="nameInput" placeholder="名前" maxlength="20">
+  <select id="avatarInput"><option>⚔️</option><option>🦊</option><option>🐉</option><option>🧙</option><option>👑</option><option>🐸</option></select>
+  <input id="recoveryInput" placeholder="復帰コード（持っている人だけ）">
+  <button id="joinBtn" class="primary">参加する</button>
+  <details><summary>サーバーURL設定（APK用）</summary>
+    <input id="serverInput" placeholder="https://your-app.onrender.com">
+    <button id="serverSave">保存</button>
+    <p class="hint">空欄ならこのページと同じサーバーを使います。Capacitorで包んだAPKではRenderのURLを入れてください。</p>
+  </details>
+</div>
+<nav id="tabs" class="hidden">
+  <button data-tab="lobby">ロビー</button><button data-tab="duel">デュエル</button>
+  <button data-tab="pack">パック</button><button data-tab="deck">デッキ構築</button><button data-tab="data">データ</button>
+</nav>
+<main id="main" class="hidden">
+  <section id="tab-lobby"></section>
+  <section id="tab-duel" class="hidden"></section>
+  <section id="tab-pack" class="hidden"></section>
+  <section id="tab-deck" class="hidden"></section>
+  <section id="tab-data" class="hidden"></section>
+  <section class="card"><h3>ログ</h3><div id="log"></div></section>
+</main>
+<div id="modal" class="hidden"></div>
+<div id="fx" class="hidden"></div>
+<div id="toast" class="hidden"></div>
+<script src="app.js"></script>
+</body></html>
