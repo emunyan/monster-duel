@@ -5,7 +5,7 @@ let deviceId=localStorage.getItem("md_device")||"";
 if(!deviceId){deviceId="dev-"+Math.random().toString(36).slice(2)+Date.now().toString(36);localStorage.setItem("md_device",deviceId);}
 let joining=false, pendingRender=false, pointerDownAt=0;
 const inFlight=new Set();
-let deckDraft=null, packSel=1, deckQuery="", deckFilter="all";
+let deckDraft=null, exDraft=null, editingDeckId=null, packSel=1, deckQuery="", deckFilter="all";
 let backupCodeShown=localStorage.getItem("md_backup")||""; // 発行したバックアップコード（再描画・タスクキルで消えないよう端末に保持）
 let selKey=null, selCardId=null; // デュエル中の選択中カード（1回タップ選択→もう1回で詳細）
 let atkSel=null, atkTarget=null; // バトル: 選択中の攻撃モンスターuid / 攻撃先{playerId,uid}
@@ -147,8 +147,10 @@ function render(){
     $("#joinBox").classList.remove("hidden"); $("#tabs").classList.add("hidden"); $("#main").classList.add("hidden");
     updateJoinLabel(); return;
   }
-  $("#joinBox").classList.add("hidden"); $("#tabs").classList.remove("hidden"); $("#main").classList.remove("hidden");
+  $("#joinBox").classList.add("hidden"); $("#main").classList.remove("hidden");
   const locked=S.phase==="playing";
+  $("#tabs").classList.toggle("hidden",locked); // デュエル中は下のタブバーを消す
+  document.body.classList.toggle("dueling",locked);
   if(locked&&activeTab!=="duel"){activeTab="duel";
     document.querySelectorAll("#tabs button").forEach(x=>x.classList.toggle("active",x.dataset.tab==="duel"));
     for(const x of ["lobby","duel","pack","deck","data"])$("#tab-"+x).classList.toggle("hidden",x!=="duel");}
@@ -198,6 +200,7 @@ function renderLobby(){
     <div class="who"><b>${esc(p.name)}</b>${p.cpu?" 🤖":""}${S.hostId===p.id?" 👑":""}${S.me&&p.id===S.me.id?'<span class="chip">自分</span>':""}
       <div>${isHost()&&p.id!==m.id&&!p.cpu?`<button onclick="act('transferhost',{targetId:'${p.id}'})">👑ホスト譲渡</button>`:""}${kickBtn(p)}</div></div>
     <span class="ready-badge ${p.ready?"on":"off"}">${p.ready?"✅ 準備完了":"⏳ 準備中"}</span>
+    ${p.deckName?`<span class="chip">🃏 ${esc(p.deckName)}</span>`:""}
     </div>`).join("")}
   <p class="ready-count">準備完了 ${readyCount} / ${S.players.length} 人</p>
   ${m.ready?`<button class="danger big" onclick="act('setready',{ready:false})">✅ 準備完了済み（タップでキャンセル）</button>`
@@ -239,7 +242,7 @@ function playerHtml(p){
   const maxLp=Math.max(S.settings.lp||8000,p.lp,1);
   const pct=Math.max(0,Math.min(100,Math.round(p.lp/maxLp*100)));
   const lpCls=p.lp<=maxLp*0.25?"low":p.lp<=maxLp*0.55?"mid":"";
-  const empties=Math.max(0,5-p.field.length);
+  const empties=Math.max(0,3-p.field.length);
   return `<div class="player ${isMe?"me":"foe"} ${S.turnPlayerId===p.id&&S.phase==="playing"?"turn":""} ${p.alive?"":"dead"}"${isMe?"":` data-foe-panel="${p.id}"`}>
     <div class="player-head"><div class="avatar">${p.avatar}</div>
       <div class="who"><div class="name">${esc(p.name)}${p.cpu?" 🤖":""}${isMe?' <span class="chip">自分</span>':""}
@@ -247,10 +250,16 @@ function playerHtml(p){
       <div class="counts"><span class="chip">✋ 手札 <b>${p.handCount}</b></span><span class="chip">🃏 山札 <b>${p.deckCount}</b></span><span class="chip">🌀 EX <b>${p.exCount}</b></span><button class="chip chip-btn" onclick="showGrave('${p.id}')">⚰️ 墓地 <b>${p.grave.length}</b></button></div></div>
       <div class="lp-box"><div class="lp-label">LP</div><div class="lp-num ${lpCls==="low"?"low":""}">${p.lp}</div>${kickBtn(p)}</div></div>
     <div class="lp-bar"><div class="lp-fill ${lpCls}" style="width:${pct}%"></div></div>
-    <div class="zone-label">${isMe?"自分のモンスターゾーン":"相手のモンスターゾーン"}</div>
-    <div class="field">${p.field.map(x=>monsterHtml(p,x)).join("")}${"<div class='zone-empty'>＋</div>".repeat(empties)}</div>
-    <div class="set-row"><span class="zone-label" style="margin:0">セット</span>
-      ${p.traps.length?p.traps.map((t,i)=>t?`<span class="set-card${selKey==="trap:"+i?" sel":""}" data-duel-sel="trap:${i}" data-card-id="${t}">🪤 ${esc(card(t).name)}</span>`:'<span class="set-card">🂠 伏せカード</span>').join(""):'<span class="hint">なし</span>'}</div>
+    <div class="field-row">
+      <div class="field-main"><div class="zone-label">${isMe?"自分のモンスターゾーン（3体まで）":"相手のモンスターゾーン（3体まで）"}</div>
+      <div class="field">${p.field.map(x=>monsterHtml(p,x)).join("")}${"<div class='zone-empty'>＋</div>".repeat(empties)}</div></div>
+      <div class="trap-zone"><div class="zone-label">罠</div>
+      ${[0,1,2].map(i=>{const t=p.traps[i];
+        if(t===undefined)return '<div class="trap-slot empty">＋</div>';
+        if(t)return `<div class="trap-slot mine${selKey==="trap:"+i?" sel":""}" data-duel-sel="trap:${i}" data-card-id="${t}"><span class="trap-back">🂠</span><span class="trap-name">${esc(card(t).name)}</span></div>`;
+        return '<div class="trap-slot"><span class="trap-back">🂠</span><span class="trap-name">伏せ</span></div>';}).join("")}
+      </div>
+    </div>
   </div>`;
 }
 window.showGrave=pid=>{ const p=S.players.find(x=>x.id===pid); if(!p)return;
@@ -302,17 +311,20 @@ function renderDuel(){
       ${myTurn()&&S.turnPhase==="main"?`<span class="phase-pill">${S.normalSummonUsed?"通常召喚：済":"通常召喚：OK"}</span>`:""}</div>
       <div class="action-hint">${hint}</div></div>`;
   }
+  // 攻撃ボタンとターン終了は画面上部に固定（手札に被らない）
+  if(S.phase==="playing"&&m.alive&&(myTurn()||S.turnPhase==="battle"))
+    html+=`<div class="duel-top-actions">${S.turnPhase==="battle"?attackPanel():""}
+    ${myTurn()?`<div class="phase-actions">
+      ${S.turnPhase==="main"?(m.turnsTaken<=1
+        ?`<button class="gold" disabled>⚔️ バトル（1ターン目は攻撃不可）</button>`
+        :`<button class="gold" onclick="act('play',{kind:'toBattle'})">⚔️ バトルフェイズへ</button>`):""}
+      <button class="end-turn-btn" onclick="clearSel();act('play',{kind:'endTurn'})">ターン終了 ⏭️</button></div>`:""}</div>`;
   const foes=S.players.filter(p=>!(S.me&&p.id===S.me.id));
   html+=foes.map(playerHtml).join("");
   html+=playerHtml(m);
   html+=logHtml(); // ログは自分のパネルの下（スペース版と同じ位置）
   if(S.phase==="playing"&&m.alive){
-    html+=`<div id="actionPanel">${actionPanel()}${S.turnPhase==="battle"?attackPanel():""}</div>`;
-    if(myTurn())html+=`<div class="phase-actions">
-      ${S.turnPhase==="main"?(m.turnsTaken<=1
-        ?`<button class="gold" disabled>⚔️ バトル（1ターン目は攻撃不可）</button>`
-        :`<button class="gold" onclick="act('play',{kind:'toBattle'})">⚔️ バトルフェイズへ</button>`):""}
-      <button onclick="clearSel();act('play',{kind:'endTurn'})">ターン終了 ⏭️</button></div>`;
+    html+=`<div id="actionPanel">${actionPanel()}</div>`;
     html+=`<div class="btn-row surrender-row"><button class="danger" onclick="confirmAct('降参する？（相手の勝利になるよ）','surrender')">🏳️ 降参</button></div>`;
     html+=`<div class="hand-dock"><p class="hand-title">✋ 自分の手札（${m.hand?m.hand.length:0}枚）— タップで選択、もう一度タップで詳細</p>
       <div class="hand">${(m.hand||[]).map((id,i)=>cardFace(card(id),selKey==="hand:"+i?"sel":"",`data-duel-sel="hand:${i}" data-card-id="${id}"`)).join("")||'<span class="hint">手札なし</span>'}</div></div>`;
@@ -342,15 +354,18 @@ function actionPanel(){
   let extra="";
   if(["destroyMonster","shrink"].includes(c.effect))extra=`<p class="hint">対象は相手モンスターをタップしても選べるよ</p><select id="tgtMon">${S.players.filter(p=>p.alive&&p.id!==S.me.id)
     .flatMap(p=>p.field.map(m=>`<option value="${p.id}|${m.uid}" ${spellTargetMon&&spellTargetMon.playerId===p.id&&spellTargetMon.uid===m.uid?"selected":""}>${esc(p.name)}：${m.faceDown?"裏側モンスター":esc(card(m.cardId).name)}</option>`)).join("")}</select>`;
-  else if(["burn1000","destroyTrap"].includes(c.effect))extra=`<select id="tgtPlayer">${foeOptions()}</select>`;
+  else if(["burn1000","destroyTrap","destroyAllTraps","revealTraps","soulDrain"].includes(c.effect))extra=`<select id="tgtPlayer">${foeOptions()}</select>`;
   else if(["buff","buff1000"].includes(c.effect))extra=`<p class="hint">対象は自分のモンスターをタップしても選べるよ</p><select id="ownMon">${m.field.map(x=>`<option value="${x.uid}" ${spellTargetOwn===x.uid?"selected":""}>${x.faceDown?"裏側":esc(card(x.cardId).name)}</option>`).join("")}</select>`;
   else if(["gate","dragonGate"].includes(c.effect))extra=`<select id="summonPick">${m.hand.filter(x=>{const cc=card(x);return cc.type==="monster"&&!cc.fusion&&cc.level<=6&&(c.effect==="gate"||cc.race==="dragon");})
     .map(x=>`<option value="${x}">${esc(card(x).name)}</option>`).join("")}</select>`;
-  else if(c.effect==="fusion"){
+  else if(c.effect==="fusion"||c.effect==="fusionAbyss"){
+    const abyss=c.effect==="fusionAbyss";
+    const exList=(m.ex||[]).filter(x=>{const fc=card(x);const nd=fc.materials||{};
+      return abyss?!!(nd.water||nd.dark):!(nd.water||nd.dark);});
     const mats=[...m.hand.filter(x=>card(x).type==="monster").map(x=>({v:"hand:"+x,label:"手札："+card(x).name})),
                 ...m.field.map(x=>({v:"field:"+x.uid,label:"場："+(x.faceDown?"裏側":card(x.cardId).name)}))];
-    extra=`<label>融合モンスター</label><select id="fusionPick">${(m.ex||[]).map(x=>`<option value="${x}">${esc(card(x).name)}</option>`).join("")}</select></div>
-      <p>素材を2体選んでね：</p><div class="pick-list">${mats.map(x=>`<label><input type="checkbox" class="mat" value="${x.v}">${esc(x.label)}</label>`).join("")}</div>`;
+    extra=`<label>融合モンスター</label><select id="fusionPick">${exList.map(x=>`<option value="${x}">${esc(card(x).name)}（素材${Object.values(card(x).materials||{}).reduce((a,b)=>a+b,0)}体）</option>`).join("")}</select></div>
+      <p>素材を選んでね（融合モンスターにより2〜3体）：</p><div class="pick-list">${mats.map(x=>`<label><input type="checkbox" class="mat" value="${x.v}">${esc(x.label)}</label>`).join("")}</div>`;
   }
   return `<div class="action-card"><div class="action-title">🔮「${esc(c.name)}」</div>
     <p class="hint">${esc(c.text||"")}</p>${extra}
@@ -407,11 +422,19 @@ window.doOpenPack=async()=>{ const d=await act("openpack",{packId:packSel}); if(
   packResultHtml=`<h4>🎉 開封結果</h4><div class="grid">${d.packResult.map(g=>cardFace(card(g.cardId))).join("")}</div>
   ${d.packResult.filter(g=>g.converted).map(g=>`<p>「${esc(card(g.cardId).name)}」は4枚目以降なので${g.converted}ジェムに変換</p>`).join("")}`;
   renderPack(); };
+function curDeckObj(){ const ds=(S.me&&S.me.decks)||[];
+  return ds.find(d=>d.id===editingDeckId)||ds.find(d=>d.id===S.me.activeDeckId)||ds[0]||null; }
 function renderDeck(){
   const ae=document.activeElement;
+  if(ae&&(ae.id==="deckSearch"||ae.id==="deckNameInput")&&$("#tab-deck").innerHTML&&ae.id!=="deckSearch")return;
   if(ae&&ae.id==="deckSearch"&&ae.value===deckQuery&&$("#tab-deck").innerHTML)return;
-  if(!deckDraft)deckDraft=[...(S.me.deck||[])];
+  const decks=(S.me&&S.me.decks)||[];
+  if(!editingDeckId||!decks.some(d=>d.id===editingDeckId))editingDeckId=S.me.activeDeckId;
+  const cur=curDeckObj();
+  if(!deckDraft)deckDraft=[...((cur&&cur.deck)||S.me.deck||[])];
+  if(!exDraft)exDraft=[...((cur&&cur.ex)||S.me.ex||[])];
   const counts={}; for(const id of deckDraft)counts[id]=(counts[id]||0)+1;
+  const exCounts={}; for(const id of exDraft)exCounts[id]=(exCounts[id]||0)+1;
   const owned=Object.keys(S.me.collection).filter(id=>S.me.collection[id]>0&&card(id)&&!card(id).fusion);
   const list=owned.filter(id=>{const c=card(id);
     if(deckQuery&&!(c.name.includes(deckQuery)||(RACE[c.race]||"").includes(deckQuery)))return false;
@@ -419,16 +442,27 @@ function renderDeck(){
     if(["monster","spell","trap"].includes(deckFilter)&&c.type!==deckFilter)return false;
     if(deckFilter==="pack1"&&c.pack!==1)return false;
     if(deckFilter==="pack2"&&c.pack!==2)return false;
+    if(deckFilter==="pack3"&&c.pack!==3)return false;
     return true;});
-  const ex=Object.keys(S.me.collection).filter(id=>card(id)&&card(id).fusion&&S.me.collection[id]>0);
-  $("#tab-deck").innerHTML=`<div class="card"><h3>デッキ構築（${deckDraft.length}枚／30〜40枚・同名3枚まで）</h3>
+  const exOwned=Object.keys(S.me.collection).filter(id=>card(id)&&card(id).fusion&&S.me.collection[id]>0);
+  $("#tab-deck").innerHTML=`<div class="card"><h3>🃏 マイデッキ（${decks.length}/10個）</h3>
+  <div class="deck-list">${decks.map(d=>`<div class="deck-row ${d.id===S.me.activeDeckId?"active":""}">
+    <b>${esc(d.name)}</b><span class="hint">${d.deck.length}枚・EX${d.ex.length}枚</span>
+    ${d.id===S.me.activeDeckId?'<span class="chip">使用中</span>':`<button onclick="selectDeck('${d.id}')">使う</button>`}
+    <button onclick="copyDeck('${d.id}')">コピー</button>
+    ${decks.length>1?`<button class="danger" onclick="deleteDeck('${d.id}')">削除</button>`:""}
+    </div>`).join("")}</div>
+  <div class="btn-row"><button ${decks.length>=10?"disabled":""} onclick="createDeck()">＋ 新しいデッキ（今のデッキをコピー）</button></div>
+  <div class="deck-tools"><input id="deckNameInput" placeholder="デッキ名" value="${esc(cur?cur.name:"")}" maxlength="20">
+  <button onclick="renameDeck()">名前変更</button></div>
+  <h3>デッキ構築「${esc(cur?cur.name:"")}」（${deckDraft.length}枚／30〜40枚・同名3枚まで）</h3>
   <div class="deck-tools"><input id="deckSearch" placeholder="🔍 検索（名前・種族）" value="${esc(deckQuery)}" oninput="deckQuery=this.value;renderDeck()">
   <select onchange="deckFilter=this.value;renderDeck()">
-    ${[["all","すべて"],["deck","📋デッキ内だけ"],["monster","モンスター"],["spell","魔法"],["trap","罠"],["pack1","第1弾"],["pack2","第2弾"]]
+    ${[["all","すべて"],["deck","📋デッキ内だけ"],["monster","モンスター"],["spell","魔法"],["trap","罠"],["pack1","第1弾"],["pack2","第2弾"],["pack3","第3弾"]]
       .map(([v,l])=>`<option value="${v}" ${deckFilter===v?"selected":""}>${l}</option>`).join("")}</select>
   </div><div class="btn-row"><button onclick="autoDeck()">🎲 おまかせ構築</button>
   <button class="gold" onclick="saveDeck()">💾 保存する</button>
-  <button onclick="deckDraft=[...(S.me.deck||[])];renderDeck()">保存済みに戻す</button></div>
+  <button onclick="deckDraft=null;renderDeck()">保存済みに戻す</button></div>
   <h4>📋 今のデッキ内容（${deckDraft.length}枚・${Object.keys(counts).length}種）</h4>
   ${deckDraft.length?["monster","spell","trap"].map(t=>{
     const ids=Object.keys(counts).filter(id=>card(id).type===t); if(!ids.length)return"";
@@ -438,11 +472,39 @@ function renderDeck(){
       <div class="cell-under">×${counts[id]}<br>
       <button onclick="deckAdd('${id}',-1)">−</button><button onclick="deckAdd('${id}',1)">＋</button></div></div>`).join("")}</div>`;}).join("")
     :'<p class="hint">まだカードが入っていないよ。下の所持カードから＋で入れよう。</p>'}
-  <h4>EXデッキ（融合モンスター）</h4><div class="grid">${ex.map(id=>cardFace(card(id))).join("")||"<span class='hint'>まだ持っていないよ（第2弾パック）</span>"}</div>
+  <h4>🌀 EXデッキ編集（${exDraft.length}枚／最大15枚・同名3枚まで）</h4>
+  <div class="btn-row"><button onclick="autoEx()">🎲 自動編成に戻す</button>
+  <button class="gold" onclick="saveEx()">💾 EXデッキを保存</button>
+  <button onclick="exDraft=null;renderDeck()">保存済みに戻す</button></div>
+  <div class="grid">${exOwned.map(id=>`<div>${cardFace(card(id))}
+    <div class="cell-under">所持${S.me.collection[id]} EX${exCounts[id]||0}<br>
+    <button onclick="exAdd('${id}',-1)">−</button><button onclick="exAdd('${id}',1)">＋</button></div></div>`).join("")
+    ||"<span class='hint'>まだ融合モンスターを持っていないよ（第2弾・第3弾パック）</span>"}</div>
   <h4>所持カード</h4><div class="grid">${list.map(id=>{const c=card(id);
     return `<div>${cardFace(c)}<div class="cell-under">所持${S.me.collection[id]} デッキ${counts[id]||0}<br>
     <button onclick="deckAdd('${id}',-1)">−</button><button onclick="deckAdd('${id}',1)">＋</button></div></div>`;}).join("")}</div></div>`;
 }
+window.selectDeck=async id=>{ const d=await act("selectdeck",{deckId:id});
+  if(d){editingDeckId=id;deckDraft=null;exDraft=null;renderDeck();} };
+window.createDeck=async()=>{ const d=await act("createdeck",{});
+  if(d){editingDeckId=S.me.activeDeckId;deckDraft=null;exDraft=null;renderDeck();toast("新しいデッキを作ったよ");} };
+window.copyDeck=async id=>{ const d=await act("copydeck",{deckId:id});
+  if(d){editingDeckId=S.me.activeDeckId;deckDraft=null;exDraft=null;renderDeck();toast("デッキをコピーしたよ");} };
+window.renameDeck=async()=>{ const nm=$("#deckNameInput").value.trim(); if(!nm)return toast("名前を入れてね");
+  const d=await act("renamedeck",{deckId:editingDeckId,name:nm}); if(d){renderDeck();toast("名前を変更したよ");} };
+window.deleteDeck=async id=>{ if(!await confirmBox("このデッキを削除する？"))return;
+  const d=await act("deletedeck",{deckId:id});
+  if(d){editingDeckId=S.me.activeDeckId;deckDraft=null;exDraft=null;renderDeck();} };
+window.exAdd=(id,d)=>{ if(d>0){ if(exDraft.length>=15)return toast("EXデッキは15枚までだよ");
+    if(exDraft.filter(x=>x===id).length>=Math.min(3,S.me.collection[id]||0))return toast("これ以上入れられないよ");
+    exDraft.push(id); }
+  else{ const i=exDraft.indexOf(id); if(i>=0)exDraft.splice(i,1); }
+  renderDeck(); };
+window.autoEx=()=>{ exDraft=[]; for(const c of S.catalog){ if(!c.fusion)continue;
+    const n=Math.min(3,S.me.collection[c.id]||0);
+    for(let i=0;i<n&&exDraft.length<15;i++)exDraft.push(c.id); } renderDeck(); };
+window.saveEx=async()=>{ const d=await act("saveex",{deckId:editingDeckId,ex:exDraft});
+  if(d)toast("EXデッキを保存したよ"); };
 window.deckAdd=(id,d)=>{ if(d>0){ if(deckDraft.length>=40)return toast("40枚までだよ");
     if(deckDraft.filter(x=>x===id).length>=Math.min(3,S.me.collection[id]||0))return toast("これ以上入れられないよ");
     deckDraft.push(id); }
@@ -452,7 +514,7 @@ window.autoDeck=()=>{ const pool=Object.keys(S.me.collection).filter(id=>card(id
     .flatMap(id=>Array(Math.min(3,S.me.collection[id])).fill(id))
     .sort((a,b)=>(card(b).atk||0)-(card(a).atk||0));
   deckDraft=pool.slice(0,40); renderDeck(); };
-window.saveDeck=async()=>{ const d=await act("savedeck",{deck:deckDraft}); if(d)toast("デッキを保存したよ"); };
+window.saveDeck=async()=>{ const d=await act("savedeck",{deckId:editingDeckId,deck:deckDraft}); if(d)toast("デッキを保存したよ"); };
 function renderData(){
   const ae=document.activeElement;
   if(ae&&ae.id==="restoreInput"&&$("#tab-data").innerHTML&&
@@ -485,7 +547,7 @@ window.copyBackup=()=>copyText(backupCodeShown,"バックアップコードを�
 window.issueBackup=async()=>{ const d=await act("issuebackupcode"); if(!d)return;
   backupCodeShown=d.backupCode; localStorage.setItem("md_backup",backupCodeShown); renderData(); toast("バックアップコードを発行したよ"); };
 window.restoreBackup=async()=>{ const d=await act("restoreprofile",{code:$("#restoreInput").value.trim()});
-  if(d){deckDraft=null;backupCodeShown="";localStorage.removeItem("md_backup");renderData();toast("復元したよ");} };
+  if(d){deckDraft=null;exDraft=null;editingDeckId=null;backupCodeShown="";localStorage.removeItem("md_backup");renderData();toast("復元したよ");} };
 window.switchTab=t=>{
   if(S&&S.phase==="playing"&&t!=="duel"){toast("デュエル中は他のタブに行けないよ");return;}
   activeTab=t;
