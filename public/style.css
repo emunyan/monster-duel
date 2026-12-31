@@ -1,4 +1,4 @@
-/* モンスター召喚デュエル v1.1.2（試作品）— スペース版寄せUI */
+/* モンスター召喚デュエル v1.1.3（試作品）— スペース版寄せUI */
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 :root{
   --bg:#0b0e24;--panel:#1a1f45;--panel2:#232a5c;--line:#46509b;
@@ -436,3 +436,41 @@ html,body{max-width:100%;overflow-x:hidden}
 .timer{font-size:14px;font-weight:900;color:var(--gold);font-variant-numeric:tabular-nums}
 .timer-low{color:#ff7a6e}
 #backupCodeBox{border:1.5px dashed var(--gold);color:var(--gold);font-weight:700}
+
+/* ===== v1.1.3: 第3弾・複数デッキ・デュエル画面レイアウト改善 ===== */
+/* デュエル中はタブバーを消し、手札を画面下に固定 */
+body.dueling{padding-bottom:196px}
+body.dueling #tabs{display:none}
+body.dueling .hand-dock{position:fixed;left:0;right:0;bottom:0;z-index:30;margin:0;
+  padding:6px 10px calc(8px + env(safe-area-inset-bottom));
+  background:#0d0a1ff5;border-top:1.5px solid var(--line);backdrop-filter:blur(6px)}
+body.dueling .hand-title{margin:0 0 4px;font-size:12.5px}
+body.dueling #toast{bottom:206px}
+/* 攻撃ボタン・ターン終了は画面上部に固定（手札に被らない） */
+.duel-top-actions{position:sticky;top:6px;z-index:20;background:#171233f2;
+  border:1.5px solid var(--line);border-radius:14px;padding:8px 10px;margin:8px 0;
+  box-shadow:0 6px 18px #0008}
+.duel-top-actions .phase-actions{margin:6px 0 0}
+.duel-top-actions .action-card{margin:0;padding:4px 2px;background:transparent;border:none;box-shadow:none}
+.end-turn-btn{font-weight:900}
+/* モンスターゾーン3枠＋横に小さい罠ゾーン */
+.field-row{display:flex;gap:8px;align-items:flex-start}
+.field-main{flex:1;min-width:0}
+.field-main .field{overflow-x:visible;flex-wrap:nowrap}
+.trap-zone{flex:none;width:52px;display:flex;flex-direction:column;gap:5px}
+.trap-zone .zone-label{margin:0;text-align:center}
+.trap-slot{height:52px;border:1.5px solid var(--purple);border-radius:9px;background:#1b1440;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;overflow:hidden}
+.trap-slot.empty{border-style:dashed;border-color:#46509b88;background:transparent;color:#5b67b8;font-size:16px}
+.trap-slot .trap-back{font-size:20px;line-height:1}
+.trap-slot .trap-name{font-size:8.5px;font-weight:800;color:#d9c2ff;max-width:48px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.trap-slot.mine{cursor:pointer}
+.trap-slot.sel{outline:2.5px solid var(--gold)}
+.player.foe .trap-slot{height:44px}
+/* 複数デッキ */
+.deck-list{display:flex;flex-direction:column;gap:6px;margin:8px 0}
+.deck-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  border:1.5px solid var(--line);border-radius:12px;padding:8px 10px}
+.deck-row.active{border-color:var(--gold);background:#2a2150}
+.deck-row button{min-height:38px;padding:4px 12px}
