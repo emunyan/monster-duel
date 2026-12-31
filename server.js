@@ -12,8 +12,9 @@ const clone=o=>JSON.parse(JSON.stringify(o));
 // ---------- profile storage: PostgreSQL if DATABASE_URL, else JSON file ----------
 let pg=null, profiles={};
 async function initStore(){
-  if(process.env.DATABASE_URL){
-    try{ const {Pool}=require("pg"); pg=new Pool({connectionString:process.env.DATABASE_URL.replace(/\s+/g,""),ssl:process.env.PGSSLMODE==="disable"?false:{rejectUnauthorized:false}});
+  const dbUrl=process.env.DB_PASSWORD?`postgresql://postgres.rjcfzaezjajvoleitqfs:${encodeURIComponent(process.env.DB_PASSWORD.trim())}@aws-1-eu-west-2.pooler.supabase.com:5432/postgres`:(process.env.DATABASE_URL||"").replace(/\s+/g,"");
+  if(dbUrl){
+    try{ const {Pool}=require("pg"); pg=new Pool({connectionString:dbUrl,ssl:process.env.PGSSLMODE==="disable"?false:{rejectUnauthorized:false}});
       await pg.query("CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY,data JSONB NOT NULL)");
       const r=await pg.query("SELECT id,data FROM profiles"); for(const row of r.rows)profiles[row.id]=normalizeProfile(row.data);
       console.log("storage: PostgreSQL"); return;
