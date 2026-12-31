@@ -11,6 +11,7 @@ let selKey=null, selCardId=null; // デュエル中の選択中カード（1回�
 let atkSel=null, atkTarget=null; // バトル: 選択中の攻撃モンスターuid / 攻撃先{playerId,uid}
 let spellTargetMon=null, spellTargetOwn=null; // 魔法の対象（タップで選択、プルダウンと同期）
 let activeTab="lobby", packResultHtml="";
+let lastPhase=null; // フェイズ遷移検知用（終了→ロビーで最初の状態に戻す）
 function clearSel(){selected=null;selKey=null;selCardId=null;atkSel=null;atkTarget=null;spellTargetMon=null;spellTargetOwn=null;}
 const serverBase=()=> (localStorage.getItem("md_server")||window.SERVER_URL||"").replace(/\/$/,"");
 const ATTR={fire:"炎",water:"水",earth:"地",wind:"風",light:"光",dark:"闇"};
@@ -148,6 +149,16 @@ function render(){
     updateJoinLabel(); return;
   }
   $("#joinBox").classList.add("hidden"); $("#main").classList.remove("hidden");
+  if(lastPhase!==S.phase){ const prevPhase=lastPhase; lastPhase=S.phase;
+    // デュエル終了／ロビー戻しでは選択状態を消して最初の状態に戻す
+    if(S.phase==="finished"||S.phase==="lobby")clearSel();
+    if(prevPhase==="finished"&&S.phase==="lobby"&&activeTab==="duel"){
+      activeTab="lobby";
+      document.querySelectorAll("#tabs button").forEach(x=>x.classList.toggle("active",x.dataset.tab==="lobby"));
+      for(const x of ["lobby","duel","pack","deck","data"])$("#tab-"+x).classList.toggle("hidden",x!=="lobby");
+    }
+    if(S.phase==="finished"||(prevPhase==="finished"&&S.phase==="lobby"))window.scrollTo({top:0});
+  }
   const locked=S.phase==="playing";
   $("#tabs").classList.toggle("hidden",locked); // デュエル中は下のタブバーを消す
   document.body.classList.toggle("dueling",locked);
@@ -271,13 +282,18 @@ function renderDuel(){
   const m=me();
   if(!m){ // 観戦モード
     preserveForm("#tab-duel",()=>{
+      if(S.phase==="finished"){ // 終了後は結果だけ表示（下にデュエル画面を残さない）
+        const w=S.players.find(p=>p.id===S.winnerId);
+        $("#tab-duel").innerHTML=`<div class="card result-banner"><div style="font-size:56px">🏆</div>
+          <div class="win-name">${w?esc(w.name)+" の勝利！":"引き分け"}</div>
+          <p class="hint">ホストがロビーに戻すと参加できるよ。</p></div>
+          <div class="btn-row"><button onclick="confirmAct('観戦をやめる？','leave')">観戦をやめる</button></div>`;
+        return;
+      }
       let html=`<div class="phase-banner"><div class="turn-name">👀 観戦中</div>
         <div class="action-hint">手札や伏せカードは見えないよ。試合が終わったらロビーに参加できるよ。</div></div>`;
       html+=S.players.map(playerHtml).join("");
       html+=logHtml();
-      if(S.phase==="finished"){const w=S.players.find(p=>p.id===S.winnerId);
-        html+=`<div class="card result-banner"><div class="win-name">${w?esc(w.name)+" の勝利！":"引き分け"}</div>
-        <p class="hint">ホストがロビーに戻すと参加できるよ。</p></div>`;}
       html+=`<div class="btn-row"><button onclick="confirmAct('観戦をやめる？','leave')">観戦をやめる</button></div>`;
       $("#tab-duel").innerHTML=html;
     }); return;
@@ -294,10 +310,14 @@ function renderDuel(){
   const turnP=S.players.find(p=>p.id===S.turnPlayerId);
   let html="";
   if(S.phase==="finished"){ const w=S.players.find(p=>p.id===S.winnerId);
-    html+=`<div class="card result-banner"><div style="font-size:56px">🏆</div>
+    // 終了後は結果画面だけ表示し、下にデュエル画面（盤面・手札・ログ）を残さない
+    $("#tab-duel").innerHTML=`<div class="card result-banner"><div style="font-size:56px">🏆</div>
     <div class="win-name">${w?esc(w.name)+" の勝利！":"引き分け"}</div>
     ${S.finishReason==="removed"?"<p>退出／キックで終了したため、ジェムと勝利数は付かないよ</p>":"<p>🎁 勝利300／参加100ジェム</p>"}
-    ${isHost()?`<div class="btn-row"><button class="gold" onclick="act('startgame')">⚔️ 再戦</button><button onclick="act('backtolobby');switchTab('lobby')">ロビーに戻る</button></div>`:"<p class='hint'>ホストの操作を待ってね</p>"}</div>`;
+    ${isHost()?`<div class="btn-row"><button class="gold" onclick="act('startgame')">⚔️ 再戦</button><button onclick="act('backtolobby');switchTab('lobby')">ロビーに戻る</button></div>`
+      :`<p class='hint'>ホストがロビーに戻すと、ロビー画面に戻るよ</p>
+        <div class="btn-row"><button onclick="switchTab('lobby')">🏠 ロビー画面を見る</button></div>`}</div>`;
+    return;
   }else{
     const hint=myTurn()
       ?(S.turnPhase==="battle"?(atkSel?"🎯 攻撃先のモンスターをタップ！（場が空の相手はパネルをタップで直接攻撃）":"⚔️ 攻撃する自分のモンスターをタップ！")
