@@ -9,24 +9,77 @@ const now=()=>Date.now();
 const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;};
 const clone=o=>JSON.parse(JSON.stringify(o));
 
-// ---------- profile storage: PostgreSQL if DATABASE_URL, else JSON file ----------
+// ---------- profile storage: PostgreSQL if configured, else JSON file ----------
+// セーブ消失防止（v1.1.4）:
+// - DATABASE_URL に混入した空白・改行（コピペ由来）を除去する。
+// - DB_PASSWORD が設定されていれば、そのパスワードで接続URLを組み立てる
+//   （Supabase Session pooler 等、パスワードに記号が含まれて DATABASE_URL 側の
+//    認証に失敗するケース対策）。接続先の部品は推測でハードコードせず、
+//   環境変数 DB_HOST / DB_PORT / DB_USER / DB_NAME を優先し、未設定の部品は
+//   DATABASE_URL から読み取る。どちらにも無ければ組み立てず、ログに明示する。
+// - パスワード・ユーザー名・DB名はURLエンコードして組み立てる。
+// - DB接続に失敗してJSONへ落ちる場合は、黙らず大きな警告をログに出す
+//   （Render無料枠ではJSON保存は再起動・再デプロイで消えるため）。
+function resolveDatabaseConfig(env){
+  env=env||process.env;
+  const clean=v=>typeof v==="string"?v.trim():"";
+  const rawUrl=typeof env.DATABASE_URL==="string"?env.DATABASE_URL.replace(/\s+/g,""):"";
+  const password=typeof env.DB_PASSWORD==="string"?env.DB_PASSWORD.trim():"";
+  if(!password){
+    return rawUrl
+      ?{connectionString:rawUrl,source:"DATABASE_URL",configured:true,error:null}
+      :{connectionString:null,source:null,configured:false,error:null};
+  }
+  let host=clean(env.DB_HOST),port=clean(env.DB_PORT),user=clean(env.DB_USER),name=clean(env.DB_NAME),search="";
+  if(rawUrl){
+    try{ const u=new URL(rawUrl);
+      host=host||u.hostname; port=port||u.port;
+      user=user||decodeURIComponent(u.username||"");
+      name=name||decodeURIComponent(u.pathname.replace(/^\//,""));
+      search=u.search||"";
+    }catch{ /* DATABASE_URLがURLとして読めなければ環境変数の部品だけで組み立てる */ }
+  }
+  if(!host)return{connectionString:null,source:"DB_PASSWORD",configured:true,
+    error:"DB_PASSWORD は設定されているが接続先ホストが分からない（DB_HOST を設定するか、DATABASE_URL に接続先を含めてください）"};
+  port=port||"5432"; user=user||"postgres"; name=name||"postgres";
+  if(!/^\d+$/.test(port)||+port<1||+port>65535)
+    return{connectionString:null,source:"DB_PASSWORD",configured:true,error:`DB_PORT が不正です: ${port}`};
+  const hostPart=host.includes(":")&&!host.startsWith("[")?`[${host}]`:host;
+  const connectionString=`postgresql://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${hostPart}:${port}/${encodeURIComponent(name)}${search}`;
+  return{connectionString,source:"DB_PASSWORD",configured:true,error:null};
+}
 let pg=null, profiles={};
 async function initStore(){
-  const dbUrl=process.env.DB_PASSWORD?`postgresql://postgres.rjcfzaezjajvoleitqfs:${encodeURIComponent(process.env.DB_PASSWORD.trim())}@aws-1-eu-west-2.pooler.supabase.com:5432/postgres`:(process.env.DATABASE_URL||"").replace(/\s+/g,"");
-  if(dbUrl){
-    try{ const {Pool}=require("pg"); pg=new Pool({connectionString:dbUrl,ssl:process.env.PGSSLMODE==="disable"?false:{rejectUnauthorized:false}});
+  const db=resolveDatabaseConfig(process.env);
+  if(db.configured&&db.error){
+    console.error("⚠️⚠️ PostgreSQL接続URLを組み立てられません:",db.error);
+  }else if(db.configured){
+    try{ const {Pool}=require("pg");
+      pg=new Pool({connectionString:db.connectionString,connectionTimeoutMillis:10000,
+        ssl:process.env.PGSSLMODE==="disable"?false:{rejectUnauthorized:false}});
+      pg.on("error",e=>console.error("⚠️ PostgreSQLプールエラー:",e.message));
       await pg.query("CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY,data JSONB NOT NULL)");
       const r=await pg.query("SELECT id,data FROM profiles"); for(const row of r.rows)profiles[row.id]=normalizeProfile(row.data);
-      console.log("storage: PostgreSQL"); return;
-    }catch(e){ console.error("PostgreSQL unavailable, falling back to JSON file:",e.message); pg=null; }
+      console.log(`storage: PostgreSQL (${db.source})`); return;
+    }catch(e){
+      console.error("⚠️⚠️ PostgreSQLに接続できませんでした:",e.message);
+      if(pg){try{await pg.end();}catch{} pg=null;}
+    }
   }
   try{ profiles=JSON.parse(fs.readFileSync(DATA_FILE,"utf8")); }catch{ profiles={}; }
   for(const p of Object.values(profiles))normalizeProfile(p);
   console.log("storage: JSON file",DATA_FILE);
+  if(db.configured)
+    console.error("⚠️⚠️ JSONファイル保存にフォールバック中です。Renderでは再起動・再デプロイでセーブデータが消えます。"+
+      "環境変数（DATABASE_URL / DB_PASSWORD / DB_HOST 等）を確認し、ログに storage: PostgreSQL と出るまで直してください。");
+  else
+    console.warn("⚠️ DATABASE_URL / DB_PASSWORD が未設定のためJSONファイル保存です。"+
+      "Renderでは再起動・再デプロイでセーブデータが消えます。本番ではPostgreSQLを設定してください。");
 }
 let saveTimer=null;
 function saveProfile(p){
-  if(pg){ pg.query("INSERT INTO profiles(id,data) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET data=$2",[p.id,JSON.stringify(p)]).catch(e=>console.error(e)); }
+  if(pg){ pg.query("INSERT INTO profiles(id,data) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET data=$2",[p.id,JSON.stringify(p)])
+    .catch(e=>console.error("⚠️ PostgreSQLへのセーブ保存に失敗しました:",e.message)); }
   else{ clearTimeout(saveTimer); saveTimer=setTimeout(()=>{ try{fs.writeFileSync(DATA_FILE,JSON.stringify(profiles));}catch(e){console.error(e);} },200); }
 }
 function autoEx(collection){ const ex=[];
@@ -416,7 +469,7 @@ function tick(){
 function project(me){
   tick();
   ensureHost();
-  return {version:"v1.1.3",phase:G.phase,hostId:G.hostId,settings:G.settings,hostAbsentKickSeconds:HOST_ABSENT_KICK_MS/1000,
+  return {version:"v1.1.4",phase:G.phase,hostId:G.hostId,settings:G.settings,hostAbsentKickSeconds:HOST_ABSENT_KICK_MS/1000,
     turnPlayerId:G.players[G.turnIdx]?G.players[G.turnIdx].id:null,turnPhase:G.turnPhase,turnCount:G.turnCount,
     deadline:G.deadline,serverNow:now(),winnerId:G.winnerId,finishReason:G.finishReason,normalSummonUsed:G.normalSummonUsed,
     catalog:CARDS,packs:[{id:1,name:"決闘者パック",emoji:"🎴",desc:"第1弾。基本のモンスター・魔法・罠が入った最初のパック"},
@@ -526,8 +579,12 @@ function handle(action,args,token){
     case "removecpu": requireHost(me); if(G.phase==="playing")err("デュエル中は外せないよ");
       { const cpu=[...G.players].reverse().find(p=>p.cpu); if(cpu)removePlayer(cpu,"kick"); } break;
     case "startgame": requireHost(me); startGame(); break;
-    case "backtolobby": requireHost(me); G.phase="lobby";G.winnerId=null;G.kicked={};
-      for(const p of G.players){p.ready=p.cpu;p.alive=true;p.hand=[];p.field=[];p.traps=[];p.grave=[];}
+    case "backtolobby": requireHost(me);
+      // 最初の状態（ロビー）へ戻す: 前のデュエルの盤面・ログ・ターンを残さない
+      G.phase="lobby";G.winnerId=null;G.finishReason="";G.kicked={};G.log=[];
+      G.turnIdx=0;G.turnPhase="main";G.turnCount=0;G.deadline=0;G.normalSummonUsed=false;G.rewarded=false;
+      for(const p of G.players){p.ready=p.cpu;p.alive=true;p.lp=0;p.hand=[];p.deck=[];p.ex=[];
+        p.field=[];p.traps=[];p.grave=[];p.turnsTaken=0;}
       { const specs=[...G.spectators]; G.spectators=[];
         for(const sp of specs){ const pr=profiles[sp.profileId]; if(pr&&G.players.length<8)joinRoom(pr); } }
       break;
@@ -624,4 +681,6 @@ const server=http.createServer((req,res)=>{
   fs.readFile(file,(e,data)=>{ if(e){res.writeHead(404);return res.end("not found");}
     res.writeHead(200,{"Content-Type":MIME[path.extname(file)]||"application/octet-stream"}); res.end(data); });
 });
-initStore().then(()=>server.listen(PORT,()=>console.log(`Monster Duel standalone on :${PORT}`)));
+if(require.main===module)
+  initStore().then(()=>server.listen(PORT,()=>console.log(`Monster Duel standalone on :${PORT}`)));
+module.exports={resolveDatabaseConfig};
